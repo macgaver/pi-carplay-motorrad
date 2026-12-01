@@ -96,6 +96,15 @@ class IceDialog:
     # --- public ---------------------------------------------------------
 
     def receive(self, data: bytes) -> list[Event]:
+        """Never raises: one frame the TFT got wrong must not stop all later Ice processing
+        (the Wi-Fi Direct credentials would then never arrive)."""
+        try:
+            return self._receive(data)
+        except Exception as exc:  # noqa: BLE001 - malformed input from the TFT
+            log.warning("malformed Ice frame ignored: %s: %s", type(exc).__name__, exc)
+            return [Note(f"malformed Ice frame ignored ({type(exc).__name__}: {exc})")]
+
+    def _receive(self, data: bytes) -> list[Event]:
         if self.failed:
             return []
         msg = ice.parse(data)

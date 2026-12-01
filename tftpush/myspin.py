@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import logging
 import struct
 import time
 from dataclasses import dataclass, replace
@@ -62,6 +63,13 @@ SERVER_NAME = "mySPIN Android Server"
 
 MAX_SIDE = 4096
 MAX_PIXELS = 2_097_152
+
+log = logging.getLogger("tftpush.myspin")
+
+
+def _size_ok(width: int, height: int) -> bool:
+    """Within the picture sizes we render (ClientInit and FrameRequest use the same limits)."""
+    return 1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE and width * height <= MAX_PIXELS
 
 
 class MySpinError(IOError):
@@ -131,7 +139,8 @@ class Reader:
         enc = self.u8()
         raw = self._take(self.u16())
         if enc == 1:
-            return raw.decode("utf-8")
+            # "replace": a bad byte in a name must not end the picture link
+            return raw.decode("utf-8", "replace")
         if enc == 2:
             return raw.decode("latin-1")
         raise MySpinError(f"string encoding {enc} is not supported")
@@ -378,6 +387,13 @@ class Protocol:
         if t == T_FRAME_REQUEST:
             sid = r.i32() if self.v2 else 0
             req = FrameRequest(sid, r.u16(), r.u16(), r.u16(), r.u16(), r.u8() != 0)
+            if (req.width, req.height) != (0, 0) and not _size_ok(req.width, req.height):
+                # Same limits as ClientInit. Send the whole screen ClientInit described
+                # instead of rendering e.g. 30000x30000 (2.7 GB) and getting OOM-killed.
+                log.warning("frame request %dx%d for screen %d is outside the supported size; "
+                            "sending the whole screen", req.width, req.height, sid)
+                s = self.screen
+                req = replace(req, width=s.width if s else 0, height=s.height if s else 0)
             if sid not in self.pending_requests:
                 self.pending_requests[sid] = req
                 return [Event("frame_request", req)]
@@ -440,7 +456,7 @@ class Protocol:
             r.u16()
         for _ in range(r.u8()):
             r.u8()
-        if not (1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE and width * height <= MAX_PIXELS):
+        if not _size_ok(width, height):
             raise MySpinError(f"screen {width}x{height} is outside the supported size")
         return Screen(name, width, height, pw, ph, fmt, endian, pref, level, caps)
 

@@ -58,6 +58,8 @@ grep -q '^DISABLE_HDMI=' /tmp/eeprom.conf || echo 'DISABLE_HDMI=1' | sudo tee -a
 sudo rpi-eeprom-config --apply /tmp/eeprom.conf && sudo reboot
 ```
 
+`tools/setup-pi.sh` does this for you (skip it with `--no-eeprom`).
+
 Measured on the Pi 4 (2026-11-19), reboot to tftpush ready: 54.6 s before, 19.7 s after.
 
 Wi-Fi Direct uses a USB Wi-Fi adapter if one is plugged in. Without one it borrows the

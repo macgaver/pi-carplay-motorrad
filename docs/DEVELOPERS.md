@@ -19,10 +19,13 @@ The most useful ones:
 | `SMALL_NAV_VIEW` | `center` (default), `left`, `right` | Which part of the wide picture the square box shows |
 | `PAIRING` | `auto` (default), `always`, `off` | When the Pi accepts a new pairing |
 | `PAIRING_WINDOW` | seconds, default `180` | How long after power-up another TFT may pair |
+| `TFT_ADDR` | Bluetooth address | The bike's TFT; empty: learnt from the first pairing |
 | `KEYMAP` | e.g. `UP=left,DOWN=right` | Handlebar key to CarPlay command |
-| `CARPLAY_NIGHT` | `0`, `1` | CarPlay dark mode |
+| `CARPLAY_STALE` | seconds, default `60`, `0`: off | No new CarPlay picture for this long: "CarPlay picture frozen" card and a keyframe request |
+| `CARPLAY_NIGHT` | `0`, `1`, `auto` | CarPlay dark mode; `auto`: dark after sunset, light after sunrise (needs `LOCATION`) |
+| `LOCATION` | `latitude,longitude` | Where you ride, for `CARPLAY_NIGHT=auto`, e.g. `49.28,-123.12`. Two decimals is plenty |
 | `PHONE_BATTERY`, `PHONE_SIGNAL` | `auto`, `off`, `0`-`100` | What the bike's status bar shows (the dongle doesn't pass the iPhone's real values) |
-| `AUTO_UPDATE` | `on` (default), `any`, `off` | At power-up on the home Wi-Fi (`any`: also a hotspot), download a new release and ask on the TFT: Update now / Not now |
+| `AUTO_UPDATE` | `on` (default), `any`, `off` | At power-up on the home Wi-Fi (`any`: also a hotspot), download a new release and ask on the TFT: Update now / Not now. |
 
 The full list, with explanations, is in `tftpush/auto.py` (`DEFAULTS`).
 
@@ -43,6 +46,9 @@ The Pi never gives up; every failure ends in a new attempt:
 | The TFT shows the app but asks for no picture | Asks again after 2 s, new session after 6 s |
 | Bluetooth service restarted or adapter lost | tftpush restarts and sets everything up again |
 | iPhone not reconnecting to the dongle | Asks the dongle to reconnect every 15 s |
+| Dead Wi-Fi Direct link with data unacknowledged | TCP_USER_TIMEOUT and keepalive end the session within about 15 s |
+| CarPlay picture stops changing | "CarPlay picture frozen" card after `CARPLAY_STALE` s, keyframe requested |
+| Malformed Ice frame or dongle message | Logged and skipped; the session goes on |
 | Any crash | systemd restarts tftpush within 5 s |
 
 ## How it works
@@ -91,8 +97,12 @@ independent MIT implementation; no code was copied from either project.
 | `tftpush/carplay_input.py`, `tftpush/carplay_audio.py` | Keys to CarPlay; CarPlay audio to the bike |
 | `tftpush/phone_status.py` | Battery and signal for the bike's status bar (hands-free) |
 | `tftpush/fake_tft.py` | Desk simulator of the TFT |
+| `tftpush/thermal.py` | Temperature, throttling and under-voltage log (`journalctl -u tftpush \| grep thermal`) |
+| `tftpush/daynight.py` | Offline sun elevation for `CARPLAY_NIGHT=auto`; which clock the time came from |
 | `image/` | Builds the ready-to-flash SD-card image |
 | `tools/deploy.sh` | Copies the code to a Pi and restarts the service |
+| `tools/setup-pi.sh` | One-time setup over SSH: installs the code and helper scripts, EEPROM boot order, USB Wi-Fi P2P check, optional `--shutdown-pin` and `--rtc` (config.txt blocks between markers) |
+| `image/rootfs/usr/local/sbin/tftpush-rtc` | DS3231 clock, `load` at boot (`tftpush-rtc.service`), `save` every 15 min after an internet time sync (`tftpush-rtc-save.timer`), `status` |
 
 ## Desk test (any Linux box, no bike)
 

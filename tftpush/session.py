@@ -19,6 +19,10 @@ log = logging.getLogger("tftpush.session")
 _UNSENT = object()
 
 ANNOUNCE_PORT = 8158
+# A dead Wi-Fi Direct link with frames still unacknowledged: without this the kernel keeps
+# retrying for ~15 min (tcp_retries2) and writer.drain() blocks all that time, so the
+# headless loop never reconnects. Same order as the read-side idle timeout.
+TCP_USER_TIMEOUT_MS = 15_000
 MAX_ANNOUNCEMENT = 4096
 
 
@@ -70,6 +74,20 @@ async def await_announcement(timeout: float = 60.0, port: int = ANNOUNCE_PORT, i
 
 class StuckStart(ConnectionError):
     """The TFT showed our app but never asked for a picture."""
+
+
+def _fail_fast(sock: socket.socket) -> None:
+    """Let the kernel drop the TFT socket soon after the link dies (see TCP_USER_TIMEOUT_MS)."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 5)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 2)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+        if hasattr(socket, "TCP_USER_TIMEOUT"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, TCP_USER_TIMEOUT_MS)
+    except OSError as exc:
+        log.warning("could not set the TCP timeouts on the TFT socket: %s", exc)
 
 
 class Session:
@@ -202,6 +220,7 @@ class Session:
         sock = writer.get_extra_info("socket")
         if sock is not None:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            _fail_fast(sock)
         self._writer = writer
         self._loop = asyncio.get_running_loop()
         log.info("TCP connected to %s:%d", host, port)

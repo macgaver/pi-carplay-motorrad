@@ -63,6 +63,24 @@ def ensure_volume(minimum: float = 0.05, target: float = 1.0) -> None:
         log.info("audio output volume was %.2f; set to %.2f", vol, target)
 
 
+_volume_lock = threading.Lock()
+
+
+def ensure_volume_soon() -> None:
+    """ensure_volume() in a thread: its wpctl calls can take seconds, and the caller is the
+    asyncio loop that also serves the bike's frames and keys. One check at a time."""
+    if not _volume_lock.acquire(blocking=False):
+        return
+
+    def run() -> None:
+        try:
+            ensure_volume()
+        finally:
+            _volume_lock.release()
+
+    threading.Thread(target=run, name="audio-volume", daemon=True).start()
+
+
 class _Player:
     def __init__(self, argv: list[str], label: str, bytes_per_second: int = 0) -> None:
         self.label = label
@@ -203,10 +221,17 @@ class AudioOut:
         if player is None:
             if time.monotonic() - self._dead_since.get(fmt, -RESTART_AFTER) < RESTART_AFTER:
                 return
-            argv = shlex.split(self.command.format(rate=fmt[0], channels=fmt[1]))
+            try:
+                argv = shlex.split(self.command.format(rate=fmt[0], channels=fmt[1]))
+            except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+                # CARPLAY_AUDIO_CMD knows only {rate} and {channels}
+                self._dead_since[fmt] = time.monotonic()
+                log.warning("CARPLAY_AUDIO_CMD %r is not valid (%s: %s); no audio",
+                            self.command, type(exc).__name__, exc)
+                return
             if not self._custom:
                 argv = as_audio_user(argv)
-                ensure_volume()
+                ensure_volume_soon()
             try:
                 player = _Player(argv, f"{fmt[0]}x{fmt[1]}", fmt[0] * fmt[1] * 2)
             except OSError as exc:

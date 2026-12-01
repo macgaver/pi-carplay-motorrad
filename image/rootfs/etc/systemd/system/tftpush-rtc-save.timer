@@ -1,0 +1,9 @@
+[Unit]
+Description=tftpush: keep the battery clock module on the internet time (every 15 min once synced)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

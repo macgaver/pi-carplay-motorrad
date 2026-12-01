@@ -1,0 +1,45 @@
+#!/bin/bash
+# Battery clock module (DS3231 on I2C, dtoverlay=i2c-rtc,ds3231) for a Pi 4, which has no
+# clock of its own: without one, away from the home Wi-Fi the Pi runs on the last saved
+# time, and CARPLAY_NIGHT=auto switches at the wrong time. Set up by tools/setup-pi.sh --rtc.
+#
+#   tftpush-rtc load     at boot (tftpush-rtc.service): module time -> system clock
+#   tftpush-rtc save     every 15 min (tftpush-rtc-save.timer): system clock -> module, but
+#                        only once the clock has been synced from the internet this boot
+#   tftpush-rtc status   what the module and the system clock say
+set -uo pipefail
+DEV=${RTC_DEV:-/dev/rtc0}
+SYNCED=${SYNCED_FLAG:-/run/systemd/timesync/synchronized}
+WAIT=${RTC_WAIT:-10}   # seconds for the driver to create the device at boot
+HWCLOCK=${HWCLOCK:-hwclock}
+
+say() { echo "tftpush-rtc: $*"; }
+
+wait_dev() {
+    local i
+    for ((i = 0; i < WAIT * 2; i++)); do [ -e "$DEV" ] && return 0; sleep 0.5; done
+    return 1
+}
+
+case "${1:-}" in
+    load)
+        wait_dev || { say "no $DEV (module not fitted or not wired?): keeping the saved time"; exit 0; }
+        if "$HWCLOCK" --rtc "$DEV" --hctosys --utc; then
+            say "system clock set from the module: $(date -u +%FT%TZ)"
+        else
+            # A new module (or a flat battery) holds an invalid time until the first save.
+            say "the module has no valid time yet (new, or flat battery): keeping the saved time"
+        fi
+        ;;
+    save)
+        [ -e "$DEV" ] || { say "no $DEV"; exit 0; }
+        [ -e "$SYNCED" ] || { say "clock not synced from the internet this boot: module left alone"; exit 0; }
+        "$HWCLOCK" --rtc "$DEV" --systohc --utc && say "module set to $(date -u +%FT%TZ)"
+        ;;
+    status)
+        echo "system: $(date -u +%FT%TZ) ($([ -e "$SYNCED" ] && echo synced from the internet || echo NOT synced this boot))"
+        if [ -e "$DEV" ]; then echo "module: $("$HWCLOCK" --rtc "$DEV" --show --utc 2>&1)"
+        else echo "module: no $DEV"; fi
+        ;;
+    *) echo "usage: tftpush-rtc load|save|status"; exit 2 ;;
+esac

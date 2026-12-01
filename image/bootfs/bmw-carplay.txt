@@ -49,3 +49,11 @@ IMAGE=
 ZOOM=normal
 # Where the square cut is taken from the wide picture: center (default), left or right.
 SMALL_NAV_VIEW=center
+# CarPlay dark mode: 0 (light), 1 (dark), or auto: dark after sunset and light after
+# sunrise where you ride. auto needs LOCATION=latitude,longitude (two decimals is plenty).
+# The Pi knows the time only after starting on the home Wi-Fi, or with an RTC module.
+CARPLAY_NIGHT=0
+LOCATION=
+# No new CarPlay picture for this many seconds (iPhone still connected): the bike shows
+# "CarPlay picture frozen" instead of an old map. 0: off.
+CARPLAY_STALE=60

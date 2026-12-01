@@ -1,0 +1,8 @@
+[Unit]
+Description=tftpush: write the internet-synced time to the battery clock module
+Documentation=https://github.com/macgaver/pi-carplay-motorrad
+ConditionPathExists=/dev/rtc0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tftpush-rtc save
