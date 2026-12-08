@@ -90,8 +90,7 @@ soon as it gets power. Charge the battery between rides, and unplug the Pi when 
 parked, so the battery doesn't run flat.
 
 **Advanced: bike power.** Wired to a 12 V circuit that follows the ignition, through a
-**12 V → 5 V USB-C converter (3 A)**, the box starts and stops with the bike. This hasn't
-been fully tested yet. If you're not comfortable with motorcycle wiring, have a shop do it.
+**12 V → USB-C adapter (3 A)**, the box starts and stops with the bike. If you're not comfortable with motorcycle wiring, have a shop do it.
 If you find a good setup, please share it in the
 [Discussions](https://github.com/macgaver/pi-carplay-motorrad/discussions).
 
