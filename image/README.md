@@ -33,6 +33,7 @@ on the TFT.
 | --- | --- | --- |
 | `tftpush auto` | `tftpush.service` | Pairing agent, remembers the TFT, runs the session forever |
 | Boot settings | `tftpush-bootconf.service` | Applies `bmw-carplay.txt` (Wi-Fi, country) at every boot |
+| Battery clock | `tftpush-rtc.service`, `tftpush-rtc-save.timer` | Finds a DS3231 on the I2C pins at boot (no setup; `RTC=off` to skip), sets the clock from it, writes the internet time back every 15 min |
 | Phone look | `/etc/bluetooth/main.conf`, `bluetoothd --compat` | Class `0x5a020c`, always pairable, `sdptool` works |
 | Media profiles | user `tftaudio` (lingering PipeWire + WirePlumber) | A2DP / HFP with nobody logged in |
 | Wi-Fi Direct | `/etc/tftpush/wpa_p2p.conf` | Own `wpa_supplicant` on the P2P interface, outside NetworkManager |
@@ -57,6 +58,8 @@ sudo sed -i 's/^BOOT_ORDER=.*/BOOT_ORDER=0xf41/' /tmp/eeprom.conf   # SD card fi
 grep -q '^DISABLE_HDMI=' /tmp/eeprom.conf || echo 'DISABLE_HDMI=1' | sudo tee -a /tmp/eeprom.conf
 sudo rpi-eeprom-config --apply /tmp/eeprom.conf && sudo reboot
 ```
+
+`tools/setup-pi.sh` does this for you (skip it with `--no-eeprom`).
 
 Measured on the Pi 4 (2026-11-19), reboot to tftpush ready: 54.6 s before, 19.7 s after.
 

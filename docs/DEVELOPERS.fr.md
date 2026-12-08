@@ -20,10 +20,13 @@ sont relus à chaque démarrage. Les plus utiles :
 | `SMALL_NAV_VIEW` | `center` (défaut), `left`, `right` | Partie de l'image large montrée dans la case carrée |
 | `PAIRING` | `auto` (défaut), `always`, `off` | Quand le Pi accepte un nouveau jumelage |
 | `PAIRING_WINDOW` | secondes, `180` par défaut | Délai après la mise sous tension pendant lequel un autre TFT peut se jumeler |
+| `TFT_ADDR` | adresse Bluetooth | Le TFT de la moto ; vide : appris au premier jumelage |
 | `KEYMAP` | p. ex. `UP=left,DOWN=right` | Touche du guidon vers commande CarPlay |
-| `CARPLAY_NIGHT` | `0`, `1` | Mode sombre de CarPlay |
+| `CARPLAY_STALE` | secondes, `60` par défaut, `0` : désactivé | Sans nouvelle image CarPlay pendant ce délai : écran « CarPlay picture frozen » et demande d'image clé |
+| `CARPLAY_NIGHT` | `0`, `1`, `auto` | Mode sombre de CarPlay ; `auto` : sombre après le coucher du soleil, clair après le lever (il faut `LOCATION`) |
+| `LOCATION` | `latitude,longitude` | Où vous roulez, pour `CARPLAY_NIGHT=auto`, p. ex. `45.50,-73.57`. Deux décimales suffisent |
 | `PHONE_BATTERY`, `PHONE_SIGNAL` | `auto`, `off`, `0`-`100` | Ce qu'affiche la barre d'état de la moto (l'adaptateur ne transmet pas les vraies valeurs de l'iPhone) |
-| `AUTO_UPDATE` | `on` (par défaut), `any`, `off` | Au démarrage sur le Wi-Fi maison (`any` : aussi un partage de connexion), télécharge la nouvelle version et demande sur le TFT : mettre à jour maintenant / plus tard |
+| `AUTO_UPDATE` | `on` (par défaut), `any`, `off` | Au démarrage sur le Wi-Fi maison (`any` : aussi un partage de connexion), télécharge la nouvelle version et demande sur le TFT : mettre à jour maintenant / plus tard. |
 
 La liste complète, avec explications, est dans `tftpush/auto.py` (`DEFAULTS`).
 
@@ -45,6 +48,9 @@ Le Pi n'abandonne jamais ; chaque panne mène à une nouvelle tentative :
 | Le TFT affiche l'application mais ne demande aucune image | Redemande après 2 s, nouvelle session après 6 s |
 | Service Bluetooth redémarré ou adaptateur perdu | tftpush redémarre et refait toute la configuration |
 | L'iPhone ne se reconnecte pas à l'adaptateur | Demande à l'adaptateur de se reconnecter toutes les 15 s |
+| Liaison Wi-Fi Direct morte avec des données non acquittées | TCP_USER_TIMEOUT et keepalive ferment la session en 15 s environ |
+| L'image CarPlay ne change plus | Écran « CarPlay picture frozen » après `CARPLAY_STALE` s, image clé redemandée |
+| Trame Ice ou message de l'adaptateur mal formé | Noté dans le journal et ignoré ; la session continue |
 | Plantage, quel qu'il soit | systemd relance tftpush en moins de 5 s |
 
 ## Fonctionnement
@@ -96,8 +102,12 @@ implémentation indépendante sous licence MIT ; aucun code n'a été copié de 
 | `tftpush/carplay_input.py`, `tftpush/carplay_audio.py` | Touches vers CarPlay ; son de CarPlay vers la moto |
 | `tftpush/phone_status.py` | Batterie et signal pour la barre d'état de la moto (mains libres) |
 | `tftpush/fake_tft.py` | Simulateur du TFT pour les essais sur table |
+| `tftpush/thermal.py` | Journal de température, de bridage et de sous-tension (`journalctl -u tftpush \| grep thermal`) |
+| `tftpush/daynight.py` | Hauteur du soleil calculée hors ligne pour `CARPLAY_NIGHT=auto` ; d'où vient l'heure |
 | `image/` | Construit l'image de carte SD prête à graver |
 | `tools/deploy.sh` | Copie le code sur un Pi et redémarre le service |
+| `tools/setup-pi.sh` | Réglage unique par SSH : installe le code et les scripts, ordre de démarrage EEPROM, vérification P2P de l'adaptateur Wi-Fi USB, `--shutdown-pin` et `--rtc` en option (blocs config.txt entre marqueurs ; `--rtc` ne sert que pour un Pi d'une image plus ancienne ; les images et mises à jour récentes trouvent le module seules) |
+| `image/rootfs/usr/local/sbin/tftpush-rtc` | Horloge DS3231, `load` au démarrage (`tftpush-rtc.service` ; un module absent de config.txt est cherché avec un `dtoverlay` chargé à chaud et, s'il répond, ajouté à config.txt entre les marqueurs de `--rtc` ; `RTC=off` l'évite), `save` toutes les 15 min après une mise à l'heure par Internet (`tftpush-rtc-save.timer`), `status` |
 
 ## Essai sur table (n'importe quel Linux, sans moto)
 

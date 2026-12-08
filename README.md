@@ -119,6 +119,11 @@ fully connected (Bluetooth, then Wi-Fi). If the Wi-Fi symbol keeps flashing or t
 navigation stays greyed out after 5 minutes, see
 [If something doesn't work](#if-something-doesnt-work) before going further.
 
+**Once it works, lock the pairing.** On the card, in `bmw-carplay.txt`, set `PAIRING=off`
+and `TFT_ADDR=` to your bike's Bluetooth address (on the Pi,
+`bluetoothctl devices Paired` shows it). Then no other device can pair with the box, even
+right after it starts.
+
 ## Step 8: Connect your iPhone (once)
 
 With the **Connect your iPhone** page on the bike's screen:
@@ -177,6 +182,8 @@ The version number is shown in the corner of the box's screens.
 | Pairing a **different bike** | Switch the box off and on, and pair the new bike within 3 minutes. Only your bike can pair outside of that. |
 | The iPhone doesn't connect | Turn the iPhone's Wi-Fi and Bluetooth on. If it still won't, forget the AutoKit in the iPhone's Bluetooth settings and do step 8 again. |
 | The box's screen flashes, then the bike reconnects | Normal: the box fixes a stuck connection by itself, usually within 30 seconds. |
+| **"CarPlay picture frozen"** on the bike's screen | CarPlay sent no new picture for a minute (`CARPLAY_STALE`). The box asks the adapter again by itself, and the map comes back as soon as the iPhone sends it. If it shows while you're stopped at a light on a still screen, raise `CARPLAY_STALE`. Often: the iPhone is locked up or out of battery. |
+| The picture gets choppy on hot days, or the box restarts by itself | Read the health log on the Pi: `journalctl -u tftpush \| grep thermal`, or `tftpush-status`. "Pi is hot" means it needs air or a heatsink; "under-voltage" means the battery or 12 V converter is too weak (3 A or more). |
 | Text too small in CarPlay | On the iPhone: turn Display Zoom off and choose a larger text size for CarPlay in the Accessibility settings. |
 
 ![CarPlay dongle not found screen](docs/screen-no-dongle.jpg)
@@ -199,9 +206,59 @@ Change a line, or add it if it isn't there. The most useful ones:
 | --- | --- | --- |
 | `ZOOM` | `small`, `normal`, `large` | Size of CarPlay in the small square nav box |
 | `SMALL_NAV_VIEW` | `center`, `left`, `right` | Which part of the map the square box shows |
-| `CARPLAY_NIGHT` | `0`, `1` | CarPlay dark mode |
+| `CARPLAY_NIGHT` | `0`, `1`, `auto` | CarPlay dark mode; `auto`: dark after sunset, light after sunrise (needs `LOCATION`) |
+| `LOCATION` | `latitude,longitude` | Where you ride, for `CARPLAY_NIGHT=auto`, e.g. `49.28,-123.12`. Two decimals is plenty |
 | `BT_NAME` | any name | The name the bike shows when pairing |
+| `PAIRING` | `auto`, `always`, `off` | When the box accepts a new pairing (`off` once your bike is paired) |
+| `TFT_ADDR` | Bluetooth address | Your bike's screen; empty: learnt from the first pairing |
+| `CARPLAY_STALE` | seconds, `0` | How long without a new picture before the "CarPlay picture frozen" screen (default `60`; `0`: never) |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Updates on the home Wi-Fi (`any`: also on a phone hotspot; `off`: never) |
+
+## Optional extras
+
+Each one is set up from a computer with this repository, with `tools/setup-pi.sh`; the top
+of the script explains every option. It needs SSH access to the box: before its first
+start, add your computer's public key under `ssh_authorized_keys:` in `user-data` on the
+card (see [image/README.md](image/README.md)). Without options it installs the code from
+the repository, sets the faster boot order and checks the USB Wi-Fi adapter:
+
+```sh
+tools/setup-pi.sh pi@bmw-carplay.local
+```
+
+**USB Wi-Fi adapter.** The Pi's own Wi-Fi shares its radio with Bluetooth, which can make
+the helmet audio choppy. A USB adapter takes over the link to the bike, but it must support
+Wi-Fi Direct as a client: on Linux, `iw list` must show `* P2P-client` under "Supported
+interface modes". Many cheap adapters don't. Tested and **not** working: CanaKit "WLAN 11n"
+(RTL8188CUS), D-Link DWA-182 rev C (RTL8812AU). Adapters with a MediaTek MT7612U chip (for
+example the ALFA AWUS036ACM) support it. Plug it into a **black** USB 2.0 port: the blue USB 3
+ports disturb 2.4 GHz radios. `setup-pi.sh` tells you whether the adapter will work.
+
+**Battery clock module (DS3231).** The Pi has no clock of its own: away from your home Wi-Fi
+it runs on the last saved time, so automatic night mode switches at the wrong time. A DS3231
+module keeps the time. Wire it to the Pi's header: VCC to pin 1 (**3.3 V**, not 5 V), SDA to
+pin 3, SCL to pin 5, GND to pin 9, with the Pi switched off. That's all: the Pi finds the
+module at the next power-up and uses it from then on (`RTC=off` in `bmw-carplay.txt` turns
+this off). A new module gets the time from the Pi within 15 minutes of a start-up at home.
+`tftpush-status` on the Pi shows both clocks.
+
+> **Check the module's battery.** Many cheap DS3231 boards (often marked ZS-042) charge
+> their coin cell, but ship with a non-rechargeable CR2032, which can swell or leak, more so
+> in the heat under a seat. Use a rechargeable **LIR2032**, or remove the board's charging
+> resistor or diode.
+
+**Clean-shutdown power supply.** A supply wired to the ignition that keeps the Pi powered
+for a few seconds after the ignition goes off, and signals it on a GPIO pin, lets the Pi
+shut down cleanly instead of losing power mid-write. Wire the signal to a free GPIO pin
+(**not** 2 or 3, which the clock module uses), then:
+
+```sh
+tools/setup-pi.sh pi@bmw-carplay.local --shutdown-pin 17
+```
+
+Add `--poweroff-pin N` if the supply waits for a "done" signal before cutting power.
+`--shutdown-pin off` undoes it. With a shutdown line on GPIO 2 or 3, the Pi doesn't look
+for a clock module.
 
 ## Help and ideas
 

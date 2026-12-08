@@ -94,6 +94,18 @@ class KeyRelay:
             self._send(cmd)
             out.append(cmd)
 
+    def release_all(self) -> list[int]:
+        """The bike session ended between a PRESS and its RELEASE: let go of a held select
+        (else CarPlay sees the knob pushed down for good) and forget every held key."""
+        out: list[int] = []
+        for name in list(self._pressed):
+            if self.map.get(name) == SELECT:
+                self._send(Cmd.SELECT_UP)
+                out.append(Cmd.SELECT_UP)
+        self._pressed.clear()
+        self._long_done.clear()
+        return out
+
     def handle(self, key: KeyInput) -> list[int]:
         """Send the command(s) for one key event; returns what was sent (for logs/tests)."""
         name = _KEY_NAMES.get(key.key) if key.key is not None else None

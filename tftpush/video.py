@@ -126,6 +126,7 @@ class LiveVideo:
             self._latest = None
             self.size = None
             self.version += 1
+            self.last_frame_at = time.monotonic()  # a new stream is not "frozen" yet
         self._cache.clear()
         self._q.put(_RESET)
         self._notify()

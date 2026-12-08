@@ -1,0 +1,129 @@
+#!/bin/bash
+# Battery clock module (DS3231 on I2C) for a Pi 4, which has no clock of its own: without
+# one, away from the home Wi-Fi the Pi runs on the last saved time, and CARPLAY_NIGHT=auto
+# switches at the wrong time. Nothing to set up: a module on the I2C pins is found at boot.
+#
+#   tftpush-rtc load     at boot (tftpush-rtc.service): module time -> system clock.
+#                        No clock known yet? Load the DS3231 driver for this boot and look
+#                        for the chip. Found: keep the driver in config.txt, so later boots
+#                        get the time from the kernel a few seconds earlier. Not found:
+#                        unload it again. RTC=off in bmw-carplay.txt skips all of this.
+#   tftpush-rtc save     every 15 min (tftpush-rtc-save.timer): system clock -> module, but
+#                        only once the clock has been synced from the internet this boot
+#   tftpush-rtc status   what the module and the system clock say
+set -uo pipefail
+DEV=${RTC_DEV:-/dev/rtc0}
+SYNCED=${SYNCED_FLAG:-/run/systemd/timesync/synchronized}
+WAIT=${RTC_WAIT:-10}         # seconds for the driver from config.txt to create the device
+PROBE_WAIT=${RTC_PROBE_WAIT:-3}  # seconds for a driver loaded now to find the chip
+HWCLOCK=${HWCLOCK:-hwclock}
+DTOVERLAY=${DTOVERLAY:-dtoverlay}
+CFG=${CFG:-/boot/firmware/config.txt}
+CONF=${CONF:-/boot/firmware/bmw-carplay.txt}
+OVERLAY="dtoverlay=i2c-rtc,ds3231"
+# Same markers as tools/setup-pi.sh --rtc, so either one can add or remove the block.
+BEGIN="# >>> tftpush rtc (tools/setup-pi.sh)"
+END="# <<< tftpush rtc"
+
+say() { echo "tftpush-rtc: $*"; }
+
+wait_dev() {  # wait_dev SECONDS
+    local i
+    for ((i = 0; i < $1 * 2; i++)); do [ -e "$DEV" ] && return 0; sleep 0.5; done
+    return 1
+}
+
+setting() {  # RTC= in bmw-carplay.txt (last one wins; CRLF and quotes tolerated); default auto
+    local v=
+    [ -f "$CONF" ] && v=$(tr -d '\r' < "$CONF" | sed -n 's/^[[:space:]]*RTC[[:space:]]*=[[:space:]]*//Ip' \
+        | tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' | tr '[:upper:]' '[:lower:]')
+    echo "${v:-auto}"
+}
+
+has_block() { [ -f "$CFG" ] && grep -qxF "$BEGIN" "$CFG"; }
+
+# The DS3231 uses GPIO 2 and 3 (I2C). A clean-shutdown line on one of them (gpio-shutdown
+# defaults to GPIO 3) means something else is wired there: don't touch those pins.
+pins_taken() {
+    [ -f "$CFG" ] || return 1
+    tr -d '\r' < "$CFG" | grep -E '^[[:space:]]*dtoverlay=gpio-(shutdown|poweroff)' | while read -r line; do
+        if [[ "$line" =~ gpio_?pin=([0-9]+) ]]; then pin=${BASH_REMATCH[1]}
+        elif [[ "$line" == *gpio-shutdown* ]]; then pin=3
+        else pin=26; fi   # gpio-poweroff's default
+        case "$pin" in 2|3) echo "$pin"; break ;; esac
+    done | grep -q .
+}
+
+write_cfg() {  # write_cfg CONTENT: the whole new config.txt, replaced in one step
+    local tmp="$CFG.tftpush-new"
+    printf '%s\n' "$1" > "$tmp" && sync "$tmp" && mv -f "$tmp" "$CFG" && sync "$(dirname "$CFG")"
+}
+
+without_block() { awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1; next} $0==e{skip=0; next} !skip' "$CFG"; }
+
+keep_driver() {  # add the block (or leave a hand-written i2c-rtc line alone)
+    if has_block || grep -Eq '^[[:space:]]*dtoverlay=i2c-rtc' "$CFG" 2>/dev/null; then return 0; fi
+    [ -f "$CFG" ] || { say "no $CFG: the driver is loaded at each boot instead"; return 0; }
+    cp -f "$CFG" "$CFG.bak-tftpush" 2>/dev/null || true
+    write_cfg "$(cat "$CFG")"$'\n'"$BEGIN"$'\n'"[all]"$'\n'"$OVERLAY"$'\n'"$END" \
+        && say "clock module found: driver added to $CFG (previous one saved as config.txt.bak-tftpush)"
+}
+
+set_clock() {
+    if ! command -v "$HWCLOCK" >/dev/null; then
+        say "hwclock is missing (util-linux-extra): the kernel sets the time from the module at the next boot"
+    elif "$HWCLOCK" --rtc "$DEV" --hctosys --utc; then
+        say "system clock set from the module: $(date -u +%FT%TZ)"
+    else
+        # A new module (or a flat battery) holds an invalid time until the first save.
+        say "the module has no valid time yet (new, or flat battery): keeping the saved time"
+    fi
+}
+
+load() {
+    local mode
+    mode=$(setting)
+    if [ "$mode" = off ]; then
+        if has_block; then write_cfg "$(without_block)" && say "RTC=off: driver removed from $CFG"; fi
+        say "RTC=off in bmw-carplay.txt: clock module not used"
+        exit 0
+    fi
+    if [ -e "$DEV" ] || { grep -Eq '^[[:space:]]*dtoverlay=i2c-rtc' "$CFG" 2>/dev/null && wait_dev "$WAIT"; }; then
+        set_clock
+        # A clock from config.txt, or one of the Pi's own (Pi 5): nothing more to find.
+        exit 0
+    fi
+    if grep -Eq '^[[:space:]]*dtoverlay=i2c-rtc' "$CFG" 2>/dev/null; then
+        say "no $DEV although the driver is in config.txt: module removed or not wired? keeping the saved time"
+        exit 0
+    fi
+    if pins_taken; then
+        say "GPIO 2/3 are used for the clean shutdown: not looking for a clock module"
+        exit 0
+    fi
+    command -v "$DTOVERLAY" >/dev/null || { say "no $DTOVERLAY: not looking for a clock module"; exit 0; }
+    "$DTOVERLAY" i2c-rtc ds3231 >/dev/null 2>&1 || { say "could not load the clock driver: keeping the saved time"; exit 0; }
+    if wait_dev "$PROBE_WAIT"; then
+        keep_driver
+        set_clock
+    else
+        "$DTOVERLAY" -r i2c-rtc >/dev/null 2>&1 || true
+        say "no clock module on the I2C pins: keeping the saved time"
+    fi
+}
+
+case "${1:-}" in
+    load) load ;;
+    save)
+        [ -e "$DEV" ] || { say "no $DEV"; exit 0; }
+        [ -e "$SYNCED" ] || { say "clock not synced from the internet this boot: module left alone"; exit 0; }
+        command -v "$HWCLOCK" >/dev/null || { say "hwclock is missing (util-linux-extra): module left alone"; exit 0; }
+        "$HWCLOCK" --rtc "$DEV" --systohc --utc && say "module set to $(date -u +%FT%TZ)"
+        ;;
+    status)
+        echo "system: $(date -u +%FT%TZ) ($([ -e "$SYNCED" ] && echo synced from the internet || echo NOT synced this boot))"
+        if [ -e "$DEV" ]; then echo "module: $("$HWCLOCK" --rtc "$DEV" --show --utc 2>&1)"
+        else echo "module: none found (RTC=$(setting))"; fi
+        ;;
+    *) echo "usage: tftpush-rtc load|save|status"; exit 2 ;;
+esac

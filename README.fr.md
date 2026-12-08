@@ -123,6 +123,11 @@ sont entièrement connectés (Bluetooth, puis Wi-Fi). Si le symbole Wi-Fi cligno
 la navigation reste grisée au bout de 5 minutes, voyez
 [En cas de problème](#en-cas-de-problème) avant d'aller plus loin.
 
+**Une fois que ça marche, verrouillez le jumelage.** Sur la carte, dans `bmw-carplay.txt`,
+mettez `PAIRING=off` et `TFT_ADDR=` suivi de l'adresse Bluetooth de votre moto (sur le Pi,
+`bluetoothctl devices Paired` l'affiche). Aucun autre appareil ne peut
+alors se jumeler avec le boîtier, même juste après son démarrage.
+
 ## Étape 8 : connectez votre iPhone (une fois)
 
 Avec la page **Connect your iPhone** sur l'écran de la moto :
@@ -183,6 +188,8 @@ Le numéro de version est affiché dans le coin des écrans du boîtier.
 | Jumeler une **autre moto** | Éteignez et rallumez le boîtier, et jumelez la nouvelle moto dans les 3 minutes. En dehors de ce délai, seule votre moto peut se jumeler. |
 | L'iPhone ne se connecte pas | Activez le Wi-Fi et le Bluetooth de l'iPhone. Sinon, oubliez l'AutoKit dans les réglages Bluetooth de l'iPhone et refaites l'étape 8. |
 | L'écran du boîtier clignote, puis la moto se reconnecte | Normal : le boîtier débloque une connexion coincée tout seul, en général en moins de 30 secondes. |
+| **« CarPlay picture frozen »** sur l'écran de la moto | CarPlay n'a envoyé aucune nouvelle image depuis une minute (`CARPLAY_STALE`). Le boîtier relance l'adaptateur tout seul, et la carte revient dès que l'iPhone l'envoie. Si l'écran apparaît à l'arrêt à un feu, sur un écran immobile, augmentez `CARPLAY_STALE`. Souvent : l'iPhone est figé ou à plat. |
+| L'image saccade par forte chaleur, ou le boîtier redémarre tout seul | Lisez le journal de santé sur le Pi : `journalctl -u tftpush \| grep thermal`, ou `tftpush-status`. « Pi is hot » : il lui faut de l'air ou un dissipateur ; « under-voltage » : la batterie ou le convertisseur 12 V est trop faible (3 A ou plus). |
 | Texte trop petit dans CarPlay | Sur l'iPhone : désactivez le zoom de l'affichage et choisissez une taille de texte plus grande pour CarPlay dans les réglages d'accessibilité. |
 
 ![Écran « CarPlay dongle not found »](docs/screen-no-dongle.jpg)
@@ -205,9 +212,62 @@ boîtier. Modifiez une ligne, ou ajoutez-la si elle n'y est pas. Les plus utiles
 | --- | --- | --- |
 | `ZOOM` | `small`, `normal`, `large` | Taille de CarPlay dans la petite case carrée |
 | `SMALL_NAV_VIEW` | `center`, `left`, `right` | Partie de la carte affichée dans la case carrée |
-| `CARPLAY_NIGHT` | `0`, `1` | Mode sombre de CarPlay |
+| `CARPLAY_NIGHT` | `0`, `1`, `auto` | Mode sombre de CarPlay ; `auto` : sombre après le coucher du soleil, clair après le lever (il faut `LOCATION`) |
+| `LOCATION` | `latitude,longitude` | Où vous roulez, pour `CARPLAY_NIGHT=auto`, p. ex. `45.50,-73.57`. Deux décimales suffisent |
 | `BT_NAME` | un nom | Le nom qu'affiche la moto au jumelage |
+| `PAIRING` | `auto`, `always`, `off` | Quand le boîtier accepte un nouveau jumelage (`off` une fois votre moto jumelée) |
+| `TFT_ADDR` | adresse Bluetooth | L'écran de votre moto ; vide : appris au premier jumelage |
+| `CARPLAY_STALE` | secondes, `0` | Délai sans nouvelle image avant l'écran « CarPlay picture frozen » (`60` par défaut ; `0` : jamais) |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Mises à jour sur le Wi-Fi maison (`any` : aussi sur un partage de connexion ; `off` : jamais) |
+
+## Options matérielles
+
+Chacune se règle depuis un ordinateur qui a ce dépôt, avec `tools/setup-pi.sh` ; le début
+du script explique chaque option. Il faut un accès SSH au boîtier : avant son premier
+démarrage, ajoutez la clé publique de votre ordinateur sous `ssh_authorized_keys:` dans
+`user-data` sur la carte (voir [image/README.md](image/README.md), en anglais). Sans option,
+le script installe le code du dépôt, règle l'ordre de démarrage plus rapide et vérifie
+l'adaptateur Wi-Fi USB :
+
+```sh
+tools/setup-pi.sh pi@bmw-carplay.local
+```
+
+**Adaptateur Wi-Fi USB.** Le Wi-Fi intégré du Pi partage sa radio avec le Bluetooth, ce qui
+peut hacher le son dans le casque. Un adaptateur USB prend en charge la liaison avec la moto,
+mais il doit gérer le Wi-Fi Direct en client : sous Linux, `iw list` doit afficher
+`* P2P-client` sous « Supported interface modes ». Beaucoup d'adaptateurs bon marché ne le
+font pas. Essayés et **non** fonctionnels : CanaKit « WLAN 11n » (RTL8188CUS), D-Link DWA-182
+rév. C (RTL8812AU). Les adaptateurs à puce MediaTek MT7612U (par exemple l'ALFA AWUS036ACM)
+le gèrent. Branchez-le sur un port USB 2.0 **noir** : les ports USB 3 bleus perturbent les
+radios 2,4 GHz. `setup-pi.sh` indique si l'adaptateur conviendra.
+
+**Horloge à pile (DS3231).** Le Pi n'a pas d'horloge à lui : loin de votre Wi-Fi maison, il
+repart de la dernière heure enregistrée, et le mode nuit automatique bascule à la mauvaise
+heure. Un module DS3231 garde l'heure. Branchez-le sur le connecteur du Pi : VCC sur la
+broche 1 (**3,3 V**, pas 5 V), SDA sur la broche 3, SCL sur la broche 5, GND sur la broche 9,
+Pi éteint. C'est tout : le Pi trouve le module au démarrage suivant et s'en sert ensuite
+(`RTC=off` dans `bmw-carplay.txt` désactive cette recherche). Un module neuf prend l'heure du
+Pi dans les 15 minutes d'un démarrage à la maison.
+`tftpush-status` sur le Pi affiche les deux horloges.
+
+> **Vérifiez la pile du module.** Beaucoup de modules DS3231 bon marché (souvent marqués
+> ZS-042) rechargent leur pile bouton, mais sont livrés avec une CR2032 non rechargeable, qui
+> peut gonfler ou couler, surtout à la chaleur sous une selle. Mettez une **LIR2032**
+> rechargeable, ou retirez la résistance ou la diode de charge du module.
+
+**Alimentation à arrêt propre.** Une alimentation reliée au contact, qui garde le Pi alimenté
+quelques secondes après la coupure du contact et le signale sur une broche GPIO, permet au Pi
+de s'éteindre proprement au lieu de perdre le courant en pleine écriture. Reliez le signal à
+une broche GPIO libre (**pas** 2 ni 3, prises par l'horloge), puis :
+
+```sh
+tools/setup-pi.sh pi@bmw-carplay.local --shutdown-pin 17
+```
+
+Ajoutez `--poweroff-pin N` si l'alimentation attend un signal « terminé » avant de couper.
+`--shutdown-pin off` l'annule. Avec un signal d'arrêt sur GPIO 2 ou 3, le Pi ne cherche pas
+de module horloge.
 
 ## Aide et idées
 

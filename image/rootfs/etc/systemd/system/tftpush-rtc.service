@@ -1,0 +1,21 @@
+[Unit]
+Description=tftpush: set the clock from the battery clock module (DS3231), finding it if new
+Documentation=https://github.com/macgaver/pi-carplay-motorrad
+DefaultDependencies=no
+# A module not yet in config.txt is looked for by loading its driver now (configfs), and
+# config.txt on the boot partition is updated when one is found.
+After=systemd-modules-load.service systemd-udev-trigger.service local-fs.target sys-kernel-config.mount
+Wants=sys-kernel-config.mount
+RequiresMountsFor=/boot/firmware
+# The night-mode choice at power-up and the log timestamps need the right time.
+Before=tftpush.service time-sync.target sysinit.target
+Wants=time-sync.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/tftpush-rtc load
+TimeoutStartSec=30
+
+[Install]
+WantedBy=sysinit.target

@@ -22,7 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import bt, wifi
+from . import bt, thermal, wifi
 
 log = logging.getLogger("tftpush.auto")
 
@@ -51,7 +51,9 @@ DEFAULTS = {
     "CARPLAY_FPS": "20",
     "CARPLAY_DPI": "160",    # bigger = larger CarPlay icons and text
     "CARPLAY_WIFI": "5ghz",  # 5ghz or 24ghz (dongle <-> iPhone)
-    "CARPLAY_NIGHT": "0",    # 1: CarPlay dark mode (also compresses much better)
+    "CARPLAY_STALE": "60",   # s without a new picture -> "CarPlay picture frozen" card; 0: off
+    "CARPLAY_NIGHT": "0",    # 1: CarPlay dark mode (also compresses much better); auto: after sunset at LOCATION
+    "LOCATION": "",          # latitude,longitude for CARPLAY_NIGHT=auto, e.g. 49.28,-123.12
     "CARPLAY_DECODER": "sw",  # sw (libavcodec), hw (Pi 4 /dev/video10, falls back to sw)
     "CARPLAY_AUDIO": "on",   # CarPlay audio -> PipeWire -> the bike's A2DP link (tested with a tone
                              # 2026-11-19); off to ignore it
@@ -73,6 +75,8 @@ DEFAULTS = {
                               # unknown; off: publish nothing (the TFT then shows an empty battery)
     "PHONE_SIGNAL": "auto",  # auto: the iPhone's signal when CarPlay reports it, else no signal
                              # source; a number 0-100: that when unknown; off: publish nothing
+    "RTC": "auto",           # DS3231 battery clock module: auto (found at boot by tftpush-rtc), off.
+                             # Read by image/rootfs/usr/local/sbin/tftpush-rtc, not by tftpush
     "CARPLAY_FAKE": "",      # testing without a dongle: path to an .h264 clip (size in the name,
                              # e.g. carplay-day-1920x464.h264; see tools/make_carplay_clip.py),
                              # or "1" for the built-in test clip. Env TFTPUSH_CARPLAY_FAKE wins.
@@ -691,6 +695,8 @@ class Daemon:
                 raise
             except Exception as exc:  # noqa: BLE001 - a headless box must keep trying
                 log.warning("session failed: %s: %s; retry in %.0f s", type(exc).__name__, exc, delay)
+            if self.carplay is not None:
+                self.carplay.session_ended()
             await self._treat_link(tft)
             self.in_session = False
             self._streaming = False
@@ -775,6 +781,8 @@ class Daemon:
         # Meanwhile, look for an update on the home Wi-Fi. The TFT link starts its Bluetooth
         # part at once; only its Wi-Fi Direct step waits for this (see _wifi_prepare).
         self._update_check = asyncio.create_task(self._check_update())
+        # Temperature and under-voltage in the journal, for reading after a ride.
+        self._thermal = asyncio.create_task(thermal.watch())
         await self._start_phone_status(*phone_switches)
         configured = normalise_addr(cfg["TFT_ADDR"]) if cfg["TFT_ADDR"] else None
         if cfg["TFT_ADDR"] and not configured:

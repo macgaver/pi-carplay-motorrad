@@ -183,6 +183,7 @@ class Dongle:
         self.connect_delay = connect_delay
         self.reconnect_every = reconnect_every
         self.opens = 0
+        self.handler_errors = 0
         self.state = "absent"
         self._out: queue.Queue[bytes | None] | None = None
         self.seen_types: set[int] = set()  # unknown message types already logged once
@@ -371,4 +372,10 @@ class Dongle:
                          _preview(ev.payload))
             else:
                 log.debug("dongle message %s (%d B)", P._type_name(ev.type), len(ev.payload))
-        self._on_event(ev)
+        try:
+            self._on_event(ev)
+        except Exception as exc:  # noqa: BLE001 - would reset the dongle, for one bad message
+            self.handler_errors += 1
+            if self.handler_errors == 1 or self.handler_errors % 100 == 0:
+                log.warning("dongle event %s not handled (%d so far): %s: %s", type(ev).__name__,
+                            self.handler_errors, type(exc).__name__, exc)
