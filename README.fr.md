@@ -93,8 +93,7 @@ qu'il est alimenté. Rechargez la batterie entre les sorties, et débranchez le 
 est stationnée, pour ne pas vider la batterie.
 
 **Avancé : courant de la moto.** Relié à un circuit 12 V qui suit le contact, par un
-**convertisseur 12 V → 5 V USB-C (3 A)**, le boîtier démarre et s'arrête avec la moto. Ce
-n'est pas encore entièrement testé. Si le câblage d'une moto ne vous est pas familier,
+**convertisseur 12 V → Adapteur USB-C (3 A)**, le boîtier démarre et s'arrête avec la moto. Si le câblage d'une moto ne vous est pas familier,
 confiez-le à un atelier. Vous avez trouvé une bonne solution ? Partagez-la dans les
 [Discussions](https://github.com/macgaver/pi-carplay-motorrad/discussions).
 
