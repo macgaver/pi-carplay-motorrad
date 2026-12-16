@@ -246,19 +246,6 @@ this off). A new module gets the time from the Pi within 15 minutes of a start-u
 > in the heat under a seat. Use a rechargeable **LIR2032**, or remove the board's charging
 > resistor or diode.
 
-**Clean-shutdown power supply.** A supply wired to the ignition that keeps the Pi powered
-for a few seconds after the ignition goes off, and signals it on a GPIO pin, lets the Pi
-shut down cleanly instead of losing power mid-write. Wire the signal to a free GPIO pin
-(**not** 2 or 3, which the clock module uses), then:
-
-```sh
-tools/setup-pi.sh pi@bmw-carplay.local --shutdown-pin 17
-```
-
-Add `--poweroff-pin N` if the supply waits for a "done" signal before cutting power.
-`--shutdown-pin off` undoes it. With a shutdown line on GPIO 2 or 3, the Pi doesn't look
-for a clock module.
-
 ## Help and ideas
 
 Questions, ideas, a good way to power the box from the bike? Share them in the

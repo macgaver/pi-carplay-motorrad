@@ -53,6 +53,7 @@ class Note:
 class WifiDirect:
     device_name: str
     pin: str
+    group_name: str = ""   # the group's SSID (DIRECT-...), for adapters without Wi-Fi Direct
 
 
 @dataclass(frozen=True)
@@ -364,7 +365,8 @@ class IceDialog:
             m = MySpinIceMsg.decode(rep.result)
             device = ice.field_value(m.strs[0], "DeviceName")
             pin = ice.field_value(m.strs[4], "Pin")
-            return [WifiDirect(device, pin)] if device and pin else []
+            group = ice.field_value(m.strs[0], "GroupName") or ""
+            return [WifiDirect(device, pin, group)] if device and pin else []
         if rep.status != ice.REPLY_OK:
             reason = {
                 ice.REPLY_USER_EXCEPTION: "the TFT raised an exception",
@@ -393,7 +395,8 @@ class IceDialog:
             pin = ice.field_value(m.strs[4], "Pin")
             if not device or not pin:
                 return self._fail(f"incomplete Wi-Fi Direct credentials: {m.strs}")
-            return [WifiDirect(device, pin)]
+            group = ice.field_value(m.strs[0], "GroupName") or ""
+            return [WifiDirect(device, pin, group)]
         if what == "datasession":
             return [Note(f"data session object {result.proxy(rep.encoding)}")]
         if what == "hmi":

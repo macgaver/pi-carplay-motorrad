@@ -624,7 +624,7 @@ def test_ice_dialog_kick_gets_credentials_without_hello():
     assert [o.operation for o in poll] == ["getMySpinICEveh"]
     full = MySpinIceMsg(MessageId.WLAN_CREDENTIALS_P2P,
                         strs=["GroupName=DIRECT-x DeviceName=2W-Wifi-aa", "", "", "", "Pin=12345678"])
-    assert d.receive(ice.reply(poll[0].request_id, full.encode())) == [ice_dialog.WifiDirect("2W-Wifi-aa", "12345678")]
+    assert d.receive(ice.reply(poll[0].request_id, full.encode())) == [ice_dialog.WifiDirect("2W-Wifi-aa", "12345678", "DIRECT-x")]
 
     before = len(sent)
     d.report_phone_wlan(ice_dialog.PhoneWlan.CONNECTED)
@@ -1159,3 +1159,77 @@ def test_group_on_the_parent_interface_is_seen_as_joined():
     assert _joined_on_parent("ssid=x\nmode=P2P client\nwpa_state=COMPLETED\n")
     assert not _joined_on_parent(edimax.replace("COMPLETED", "ASSOCIATING"))
     assert not _joined_on_parent("ssid=HomeWifi\nmode=station\nwpa_state=COMPLETED\n")
+
+
+TP_LINK_PHY = """Wiphy phy3
+	Supported interface modes:
+		 * IBSS
+		 * managed
+		 * AP
+		 * AP/VLAN
+		 * monitor
+	Band 1:
+"""
+
+
+def test_adapter_without_p2p_client_mode_is_seen():
+    from tftpush.p2p import _lists_p2p_client
+    assert not _lists_p2p_client(TP_LINK_PHY)
+    assert _lists_p2p_client(TP_LINK_PHY.replace("* monitor", "* monitor\n\t\t * P2P-client\n\t\t * P2P-GO"))
+    assert _lists_p2p_client("")   # unreadable: keep the Wi-Fi Direct path
+
+
+def test_tft_group_is_found_in_a_plain_scan():
+    from tftpush.p2p import _find_group_bss, _mac_in
+    scan = ("bssid / frequency / signal level / flags / ssid\n"
+            "aa:aa:aa:aa:aa:01\t2412\t-60\t[WPA2-PSK-CCMP][ESS]\thome\n"
+            "fe:98:16:87:e8:92\t2437\t-40\t[WPA2-PSK-CCMP][WPS][ESS][P2P]\tDIRECT-tap2p-mw-myspin\n")
+    mac = _mac_in("2W-Wifi-FE:98:16:87:E8:92")
+    assert mac == "fe:98:16:87:e8:92"
+    assert _find_group_bss(scan, "DIRECT-tap2p-mw-myspin", None) == "fe:98:16:87:e8:92"
+    assert _find_group_bss(scan, "", mac) == "fe:98:16:87:e8:92"
+    assert _find_group_bss(scan, "DIRECT-other", None) is None
+    assert _find_group_bss(scan.replace("fe:98", "fe:99"), "", None) == "fe:99:16:87:e8:92"
+
+
+def test_adapter_without_wifi_direct_joins_the_group_with_wps(monkeypatch):
+    from tftpush import p2p
+
+    calls: list[tuple] = []
+    status = iter(["wpa_state=SCANNING\n",
+                   "bssid=fe:98:16:87:e8:92\nssid=DIRECT-tap2p-mw-myspin\nmode=station\nwpa_state=COMPLETED\n"])
+
+    async def fake_wpa(iface, *args, timeout=10.0):
+        calls.append((iface,) + args)
+        if args[0] == "scan_results":
+            return "fe:98:16:87:e8:92\t2437\t-40\t[WPA2-PSK-CCMP][WPS][ESS][P2P]\tDIRECT-tap2p-mw-myspin"
+        if args[0] == "status":
+            return next(status)
+        return "OK"
+
+    async def no_p2p(iface):
+        return False
+
+    async def fake_ipv4_of(iface, timeout, poll=0.3):
+        return "192.168.10.5"
+
+    async def no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(p2p, "_wpa", fake_wpa)
+    monkeypatch.setattr(p2p, "supports_p2p", no_p2p)
+    monkeypatch.setattr(p2p, "_ipv4_of", fake_ipv4_of)
+    monkeypatch.setattr(p2p.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(p2p.shutil, "which", lambda name: "/usr/bin/wpa_cli" if name == "wpa_cli" else None)
+
+    joined = asyncio.run(p2p.join("2W-Wifi-fe:98:16:87:e8:92", "12345678", iface="wlan1",
+                                  group="DIRECT-tap2p-mw-myspin"))
+
+    assert joined == p2p.Joined("wlan1", "fe:98:16:87:e8:92", "192.168.10.5")
+    assert ("wlan1", "wps_pin", "fe:98:16:87:e8:92", "12345678") in calls
+    assert not any(c[1].startswith("p2p_") for c in calls)
+
+
+def test_credentials_keep_the_group_name():
+    from tftpush import ice
+    assert ice.field_value("GroupName=DIRECT-x DeviceName=2W-Wifi-aa", "GroupName") == "DIRECT-x"

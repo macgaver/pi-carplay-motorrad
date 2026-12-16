@@ -271,7 +271,7 @@ async def run_once(
         # stage above, so this usually resolves immediately instead of adding its ~3s here.
         stage("wifi")
         iface = await wifi_prep_task if wifi_prep_task else wifi
-        joined = await p2p.join(wd.device_name, wd.pin, iface=iface)
+        joined = await p2p.join(wd.device_name, wd.pin, iface=iface, group=wd.group_name)
 
         # 5-7. Announcement, mySPIN session, frames.
         listen = asyncio.create_task(session.await_announcement(timeout=60, interface=joined.interface))
