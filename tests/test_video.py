@@ -3,6 +3,7 @@ and the whole fake-dongle -> fake-TFT chain."""
 import asyncio
 import io
 import threading
+import time
 
 import pytest
 from PIL import Image
@@ -47,6 +48,36 @@ def test_jpeg_encoder_fits_the_cap_and_remembers_quality(monkeypatch):
     assert len(second) <= 20000 and len(calls) == 1   # starts from the setting that fitted
     assert JpegEncoder(max_bytes=0).encode(img) == real(img, 80, True)
     assert JpegEncoder(max_bytes=0, optimize=False).encode(img) == real(img, 80, False)
+
+
+def _sof0(jpeg: bytes):
+    """(width, height, [sampling byte per component]) from the baseline frame header; fails
+    on any other frame type (progressive, extended...), which the TFT does not take."""
+    i = 2
+    while i + 4 <= len(jpeg):
+        assert jpeg[i] == 0xFF
+        marker, seglen = jpeg[i + 1], int.from_bytes(jpeg[i + 2:i + 4], "big")
+        if marker == 0xC0:
+            h, w, n = int.from_bytes(jpeg[i + 5:i + 7], "big"), int.from_bytes(jpeg[i + 7:i + 9], "big"), jpeg[i + 9]
+            return w, h, [jpeg[i + 11 + 3 * c] for c in range(n)]
+        assert not (0xC1 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC)), f"SOF {marker:#x} not baseline"
+        i += 2 + seglen
+    raise AssertionError("no SOF0")
+
+
+def test_carplay_frames_are_what_the_tft_takes():
+    """Bike, 2026-12-15: 60-69 KB frames at 10-14 fps looked far better than the old 30 KB
+    target. Frame size is fixed, not a setting. Every frame must stay a baseline JPEG, 3
+    components, 4:2:0, at the size asked -- the same check the commercial rabiauto app makes."""
+    s = CarPlaySettings.from_config({"JPEG_MAX_BYTES": "1000", "JPEG_TARGET_BYTES": "500"})
+    assert (s.jpeg_max_bytes, s.jpeg_target_bytes) == (72000, 60000)
+    cp = CarPlay(s, open_transport=lambda: None)
+    img = _busy(1920, 464)
+    for enc in (cp.encoder, cp.video.sharp_encoder, cp._card_encoder):
+        for _ in range(5):
+            jpeg = enc.encode(img, "wide")
+            assert len(jpeg) <= 72000
+            assert _sof0(jpeg) == (1920, 464, [0x22, 0x11, 0x11])
 
 
 def test_jpeg_encoder_settles_near_the_target_with_one_encode_per_frame(monkeypatch):
@@ -111,6 +142,81 @@ def test_a_still_picture_is_sent_again_sharp():
     v.close()
 
 
+def test_rgb_image_has_the_same_pixels_as_to_image():
+    from tftpush.video import rgb_image
+    units = split_access_units(TEST_CLIP.read_bytes())
+    ctx = av.CodecContext.create("h264", "r")
+    frames = [f for u in units[:6] for p in ctx.parse(u) for f in ctx.decode(p)]
+    fr = frames[-1]
+    assert rgb_image(fr).tobytes() == fr.to_image().tobytes()
+    w, h = fr.width // 2 & ~1, fr.height // 2 & ~1
+    assert rgb_image(fr, w, h).tobytes() == fr.reformat(width=w, height=h, format="rgb24").to_image().tobytes()
+
+
+def test_new_pictures_are_encoded_before_the_tft_asks():
+    """Bike, 2026-12-15: 44-59 ms from FrameRequest to frame, all of it RGB conversion + JPEG
+    done after the request. Once a size has been asked for, each new picture is encoded right
+    away, and the request takes the newest ready JPEG -- same encoder, same bytes, one encode."""
+    units = split_access_units(TEST_CLIP.read_bytes())
+    enc = JpegEncoder(max_bytes=72000, quality=80, target_bytes=60000)
+    v = LiveVideo(encoder=enc)
+    for u in units[:6]:
+        v.feed(u)
+    _wait(lambda: v.has_picture)
+    assert v.jpeg(1280, 320)                       # the TFT asks once: size now known
+    v.take_stats()
+    calls = []
+    real = enc.encode
+    enc.encode = lambda img, key=None: calls.append(key) or real(img, key)
+    before = v.version
+    for u in units[6:12]:
+        v.feed(u)
+    _wait(lambda: v.version > before and v._cache.get((1280, 320), (0,))[0] == v.version and not v._inflight)
+    n = len(calls)
+    assert n >= 1                                  # encoded with no request
+    data = v.jpeg(1280, 320)
+    assert len(calls) == n                         # the request took it from the cache
+    assert data == v._cache[(1280, 320)][1] and _sof0(data)[:2] == (1280, 320)
+    assert v.served_version(1280, 320) == v.version
+    decoded, encoded, seconds = v.take_stats()
+    assert decoded >= 1 and encoded == n and seconds > 0
+    v.close()
+
+
+def test_a_request_during_an_ahead_encode_waits_for_it_instead_of_encoding_twice():
+    units = split_access_units(TEST_CLIP.read_bytes())
+    gate, started, calls = threading.Event(), threading.Event(), []
+
+    class Slow(JpegEncoder):
+        def encode(self, img, key=None):
+            calls.append(key)
+            started.set()
+            gate.wait(5)
+            return super().encode(img, key)
+
+    v = LiveVideo(encoder=Slow(max_bytes=0), ahead=True)
+    for u in units[:6]:
+        v.feed(u)
+    _wait(lambda: v.has_picture)
+    gate.set()
+    v.jpeg(640, 160)
+    _wait(lambda: not v._inflight)
+    gate.clear(); started.clear(); calls.clear()
+    before = v.version
+    v.feed(units[6])
+    _wait(lambda: v.version > before)
+    assert started.wait(5)                         # the ahead thread is encoding it
+    out = []
+    t = threading.Thread(target=lambda: out.append(v.jpeg(640, 160)))
+    t.start()
+    time.sleep(0.1)
+    assert t.is_alive()                            # the request waits ...
+    gate.set()
+    t.join(5)
+    assert out and out[0] and len(calls) == 1      # ... and takes that one encode
+    v.close()
+
+
 def test_live_video_decodes_and_letterboxes():
     units = split_access_units(TEST_CLIP.read_bytes())
     wakes = []
@@ -124,6 +230,38 @@ def test_live_video_decodes_and_letterboxes():
     assert img.size == (640, 640)
     assert max(img.getpixel((320, 5))) < 20        # black bar above the 4:1 picture
     assert v.jpeg(640, 640) is v.jpeg(640, 640)     # cached per picture version
+    v.close()
+
+
+def test_each_dongle_picture_shows_at_once_not_when_the_next_one_comes():
+    """Bike, 2026-12-15: in a CarPlay menu one joystick move = one picture, then nothing.
+    The H.264 parser only ended a picture when the next one started, so the move showed only
+    after the next move (the joystick seemed dead, then the menu jumped). Every picture fed
+    must be decoded before anything more arrives."""
+    units = split_access_units(TEST_CLIP.read_bytes())
+    v = LiveVideo(ahead=False)
+    for i, u in enumerate(units[:10], 1):
+        v.feed(u)
+        _wait(lambda: v.frames_decoded == i, timeout=2.0)
+    assert v.errors == 0
+    v.close()
+
+
+def test_a_dongle_message_with_only_stream_settings_waits_for_the_picture():
+    units = split_access_units(TEST_CLIP.read_bytes())
+    first = units[0]
+    i = first.find(b"\x00\x00\x00\x01\x65")          # the IDR slice of the first picture
+    if i < 0:
+        i = first.find(b"\x00\x00\x01\x65")
+    assert i > 0, "test clip starts with SPS/PPS + IDR"
+    v = LiveVideo(ahead=False)
+    v.feed(first)                                    # whole: settings + picture
+    _wait(lambda: v.frames_decoded == 1)
+    v.reset()
+    v._q.put(first[:i])                              # settings alone: nothing to show yet
+    v._q.put(first[i:])                              # then the picture
+    _wait(lambda: v.frames_decoded == 2)
+    assert v.errors == 0
     v.close()
 
 

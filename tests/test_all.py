@@ -1148,3 +1148,14 @@ def test_a_new_screen_is_announced_by_default(monkeypatch):
 
     asyncio.run(go())
     assert announced == [(3, 640, 640)]       # once per new screen
+
+
+def test_group_on_the_parent_interface_is_seen_as_joined():
+    """Edimax EW-7811Un (rtl8192cu): joins the TFT's group on wlan1 itself and wpa_cli says
+    mode=station; it was taken for "not joined" and dropped after 45 s (2026-12-15)."""
+    from tftpush.p2p import _joined_on_parent
+    edimax = "bssid=fe:98:16:87:e8:92\nfreq=2437\nssid=DIRECT-tap2p-mw-myspin\nid=0\nmode=station\nwpa_state=COMPLETED\n"
+    assert _joined_on_parent(edimax)
+    assert _joined_on_parent("ssid=x\nmode=P2P client\nwpa_state=COMPLETED\n")
+    assert not _joined_on_parent(edimax.replace("COMPLETED", "ASSOCIATING"))
+    assert not _joined_on_parent("ssid=HomeWifi\nmode=station\nwpa_state=COMPLETED\n")

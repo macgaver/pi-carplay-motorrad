@@ -60,10 +60,6 @@ DEFAULTS = {
     "CARPLAY_AUDIO_CMD": "",  # player command; default: pw-play --raw --latency=300ms --rate {rate} --channels {channels} --format s16 -
     "PRODUCT_NAME": "Pi CarPlay",  # shown on the TFT's status screens
     "CARPLAY_NAME": "BMW Pi",  # name the dongle shows to the iPhone (max 16 characters)
-    "JPEG_MAX_BYTES": "32000",  # largest frame sent to the TFT. Measured 2026-11-19 (wide screen):
-                                # smooth up to ~30 KB, pauses at ~48 KB, corrupted at ~98 KB
-    "JPEG_TARGET_BYTES": "30000",  # CarPlay frames aim for this size (smaller: more fps, more banding
-                                   # picture); JPEG_MAX_BYTES stays the hard limit
     "JPEG_QUALITY": "80",
     "JPEG_SHARP_STILL": "1",  # once the picture stops moving, send it again at full quality
     "JPEG_OPTIMIZE": "1",    # optimised Huffman tables (much smaller frames); 0 if the TFT shows nothing

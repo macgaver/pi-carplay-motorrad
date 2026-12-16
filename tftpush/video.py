@@ -3,7 +3,11 @@ asks for.
 
 Decoding runs in its own thread (PyAV/libavcodec releases the GIL). Every packet is decoded,
 because H.264 pictures depend on earlier ones, but only the newest picture is kept. JPEGs are
-made on demand, per screen size, and cached per picture version.
+made ahead: an encoder thread turns each new picture into a JPEG for every screen size the
+TFT asked for lately, so a FrameRequest finds the newest picture encoded or nearly so instead
+of starting the RGB conversion + JPEG (~35-45 ms on the Pi 4) only then. Cached per size and
+picture version. Always the newest picture: handing out a JPEG made ahead but one TFT cycle
+old (100-150 ms) looked fluid-then-frozen on the bike (2026-12-15), though fps was similar.
 """
 from __future__ import annotations
 
@@ -38,6 +42,22 @@ def has_keyframe(data: bytes) -> bool:
     return 5 in nal_types(data)
 
 
+# A screen size the TFT has not asked for in this long is no longer made ahead (the rider
+# switched screens, or the status cards are showing).
+AHEAD_FOR = 2.0
+
+
+def rgb_image(frame, width: int | None = None, height: int | None = None) -> Image.Image:
+    """Decoded picture -> RGB Image, scaled if asked. Same pixels as frame.to_image(), with one
+    copy less: the Image reads the converted frame's memory (~4 ms less at 1920x464 on the Pi)."""
+    if width is None or (width, height) == (frame.width, frame.height):
+        f = frame.reformat(format="rgb24")
+    else:
+        f = frame.reformat(width=width, height=height, format="rgb24")
+    p = f.planes[0]
+    return Image.frombuffer("RGB", (f.width, f.height), p, "raw", "RGB", p.line_size, 1)
+
+
 def map_center(pic: Image.Image) -> int:
     """x of the middle of CarPlay's map area, for the small square nav cut.
 
@@ -61,14 +81,14 @@ class LiveVideo:
     Pi 4's /dev/video10, software if it can't open), or "auto" (same as hw).
 
     Measured on the Pi 4 (2026-11-19, 1920x480): software 3.4 ms/frame and one frame of
-    delay; hardware 6.9 ms/frame and it holds back up to 22 frames before giving any out.
+    delay (that delay was the stream parser, gone since 2026-12-15, see _packets); hardware 6.9 ms/frame and it holds back up to 22 frames before giving any out.
     CarPlay only sends frames when the screen changes, so the hardware decoder would leave
     the TFT on an old picture. Keep "sw"."""
 
     def __init__(self, request_keyframe: Callable[[], object] = lambda: None, decoder: str = "sw",
                  encoder: JpegEncoder | None = None, max_backlog: int = 30,
                  sharp_encoder: JpegEncoder | None = None, settle: float = 0.4,
-                 narrow_view: str = "center", narrow_cut: float = 1.0) -> None:
+                 narrow_view: str = "center", narrow_cut: float = 1.0, ahead: bool = True) -> None:
         self._request_keyframe = request_keyframe
         # A screen much narrower than the picture (the bike's small 640x640 nav box, the
         # CarPlay picture is 4:1): cut a piece of that shape out of the picture, full height,
@@ -99,6 +119,22 @@ class LiveVideo:
         self._need_key = True
         self._last_key_request = 0.0
         self._cache: dict[tuple[int, int], tuple[int, bytes]] = {}
+        self._held = b""  # a dongle message with no picture yet, decoded with the next one
+        # Encode-ahead (see the module docstring). _cv shares _lock: picture, cache, sizes and
+        # in-flight encodes change together. _inflight: size -> version being encoded, so a
+        # FrameRequest waits for that encode instead of doing the same work again.
+        self.ahead = ahead
+        self._cv = threading.Condition(self._lock)
+        self._wanted: dict[tuple[int, int], float] = {}
+        self._inflight: dict[tuple[int, int], int] = {}
+        self._ahead_dirty = False
+        self._closed = False
+        self._ahead_thread: threading.Thread | None = None
+        # size -> picture version of the JPEG last handed out by jpeg()
+        self._served: dict[tuple[int, int], int] = {}
+        self.encodes = 0
+        self.encode_seconds = 0.0
+        self._stats_decoded = 0
 
     # -- input (any thread) ------------------------------------------------------------------
 
@@ -127,12 +163,16 @@ class LiveVideo:
             self.size = None
             self.version += 1
             self.last_frame_at = time.monotonic()  # a new stream is not "frozen" yet
-        self._cache.clear()
+            self._cache.clear()
+            self._served.clear()
         self._q.put(_RESET)
         self._notify()
 
     def close(self) -> None:
         self._q.put(None)
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
 
     def add_listener(self, cb: Callable[[], None]) -> None:
         self._listeners.append(cb)
@@ -156,6 +196,11 @@ class LiveVideo:
             self._request_keyframe()
 
     def _notify(self) -> None:
+        """New picture (or picture state): wake the encode-ahead thread first, so it starts
+        the JPEG before the session's listener asks for it."""
+        with self._cv:
+            self._ahead_dirty = True
+            self._cv.notify_all()
         for cb in list(self._listeners):
             try:
                 cb()
@@ -183,6 +228,22 @@ class LiveVideo:
                 log.warning("H.264 decoder %s unavailable: %s", name, exc)
         raise RuntimeError("no H.264 decoder available")
 
+    def _packets(self, data: bytes) -> list:
+        """One dongle message = one whole picture: decode it as one packet. Not through
+        ctx.parse(): the parser only ends a picture when the next one starts, so every picture
+        came out one dongle message late. CarPlay sends nothing while the screen is still, so
+        a joystick move stayed invisible until the next move, then the menu seemed to jump
+        (bike, 2026-12-15). A message with no picture in it (stream settings only) is held and
+        sent with the next one."""
+        import av
+
+        data = self._held + data
+        if not nal_types(data) & {1, 5}:      # no coded slice (non-IDR / IDR) yet
+            self._held = data
+            return []
+        self._held = b""
+        return [av.Packet(data)]
+
     def _run(self) -> None:
         prefer_hw = self.decoder_pref in ("hw", "auto")
         ctx = self._open(prefer_hw)
@@ -201,9 +262,10 @@ class LiveVideo:
                 return
             if item is _RESET:
                 ctx = self._open(prefer_hw)
+                self._held = b""
                 continue
             try:
-                for pkt in ctx.parse(item):
+                for pkt in self._packets(item):
                     for frame in ctx.decode(pkt):
                         with self._lock:
                             self._latest = frame
@@ -240,15 +302,15 @@ class LiveVideo:
             frame = self._latest
         if frame is None:
             return None
+        return self._picture(frame, w, h)
+
+    def _picture(self, frame, w: int, h: int) -> Image.Image:
         fw, fh = frame.width, frame.height
         if self.narrow_view != "fit" and w / h < 0.75 * fw / fh:
             return self._cut(frame, w, h)
         scale = min(w / fw, h / fh)
         tw, th = max(2, round(fw * scale)) & ~1, max(2, round(fh * scale)) & ~1
-        if (tw, th) == (fw, fh):
-            pic = frame.to_image()
-        else:
-            pic = frame.reformat(width=tw, height=th, format="rgb24").to_image()
+        pic = rgb_image(frame, tw, th)
         if pic.size == (w, h):
             return pic
         out = Image.new("RGB", (w, h), (0, 0, 0))
@@ -259,7 +321,7 @@ class LiveVideo:
         fw, fh = frame.width, frame.height
         ch = max(2, min(fh, round(fh * self.narrow_cut)))
         cw = min(fw, round(ch * w / h))
-        pic = frame.to_image()
+        pic = rgb_image(frame)
         if self.narrow_view == "left":
             x = 0
         elif self.narrow_view == "right":
@@ -269,16 +331,86 @@ class LiveVideo:
         y = (fh - ch) // 2
         return pic.crop((x, y, x + cw, y + ch)).resize((w, h), Image.BILINEAR)
 
+    def _make(self, size: tuple[int, int]) -> None:
+        """Encode the newest picture for `size` into the cache, unless it is there already or
+        another thread is encoding it. Called by the ahead thread and by jpeg()."""
+        with self._lock:
+            frame, version, sharp = self._latest, self.version, self.sharp
+            cached = self._cache.get(size)
+            if frame is None or (cached and cached[0] >= version) or self._inflight.get(size, -1) >= version:
+                return
+            self._inflight[size] = version
+        data = None
+        t0 = time.perf_counter()
+        try:
+            img = self._picture(frame, *size)
+            enc = self.sharp_encoder if sharp and self.sharp_encoder is not None else self.encoder
+            data = enc.encode(img, size)
+        finally:
+            with self._cv:
+                if self._inflight.get(size) == version:
+                    del self._inflight[size]
+                cached = self._cache.get(size)
+                if data is not None:
+                    self.encodes += 1
+                    self.encode_seconds += time.perf_counter() - t0
+                    if cached is None or cached[0] < version:
+                        self._cache[size] = (version, data)
+                self._cv.notify_all()
+
+    def _ahead_run(self) -> None:
+        while True:
+            with self._cv:
+                while not self._ahead_dirty and not self._closed:
+                    self._cv.wait()
+                if self._closed:
+                    return
+                self._ahead_dirty = False
+                now = time.monotonic()
+                sizes = [s for s, t in self._wanted.items() if now - t < AHEAD_FOR]
+            for size in sizes:
+                try:
+                    self._make(size)
+                except Exception:  # noqa: BLE001 - the next request encodes it in jpeg()
+                    log.exception("encode-ahead failed for %dx%d", *size)
+
     def jpeg(self, w: int | None = None, h: int | None = None) -> bytes | None:
+        """JPEG of the newest picture at w x h: from the cache when the ahead thread already
+        made it, after waiting for it when it is being made, else encoded here."""
         w, h = w or (self.size or (1280, 480))[0], h or (self.size or (1280, 480))[1]
-        version = self.version
-        cached = self._cache.get((w, h))
-        if cached and cached[0] == version:
-            return cached[1]
-        sharp = self.sharp and self.sharp_encoder is not None
-        img = self.image(w, h)
-        if img is None:
-            return None
-        data = (self.sharp_encoder if sharp else self.encoder).encode(img, (w, h))
-        self._cache[(w, h)] = (version, data)
-        return data
+        size = (w, h)
+        deadline = time.monotonic() + 1.0
+        with self._cv:
+            self._wanted[size] = time.monotonic()
+            if self.ahead and not self._closed and (self._ahead_thread is None or not self._ahead_thread.is_alive()):
+                self._ahead_thread = threading.Thread(target=self._ahead_run, name="video-encode", daemon=True)
+                self._ahead_thread.start()
+            version = self.version
+            while self._inflight.get(size, -1) >= version and time.monotonic() < deadline:
+                self._cv.wait(0.05)
+            cached = self._cache.get(size)
+            if cached and cached[0] >= version:
+                self._served[size] = cached[0]
+                return cached[1]
+            if self._latest is None:
+                return None
+        self._make(size)
+        with self._lock:
+            cached = self._cache.get(size)
+            if cached:
+                self._served[size] = cached[0]
+            return cached[1] if cached else None
+
+    def served_version(self, w: int, h: int) -> int | None:
+        """Picture version of the JPEG jpeg(w, h) last handed out (older than `version` if a
+        new picture came while it was encoded: the session then sends again)."""
+        with self._lock:
+            return self._served.get((w, h))
+
+    def take_stats(self) -> tuple[int, int, float]:
+        """(pictures decoded, JPEGs encoded, seconds spent encoding) since the last call."""
+        with self._lock:
+            out = (self.frames_decoded - self._stats_decoded, self.encodes, self.encode_seconds)
+            self._stats_decoded = self.frames_decoded
+            self.encodes, self.encode_seconds = 0, 0.0
+        return out

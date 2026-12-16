@@ -43,6 +43,15 @@ async def _peers_named(iface: str, name: str) -> str | None:
     return None
 
 
+def _joined_on_parent(status: str) -> bool:
+    """wpa_cli status of the parent interface says it is in the TFT's group. Some drivers
+    report mode=P2P client; the Edimax EW-7811Un (rtl8192cu, 2026-12-15) reports
+    mode=station with the group's DIRECT-... SSID, and was taken for "not joined"."""
+    if "wpa_state=COMPLETED" not in status:
+        return False
+    return bool(re.search(r"^mode=P2P", status, re.M) or re.search(r"^ssid=DIRECT-", status, re.M))
+
+
 async def _group_iface(timeout: float, fallback: str | None = None) -> str | None:
     """The group interface: a new `p2p-*` netdev, or `fallback` itself on drivers that
     run the group on the parent interface (wpa_state=COMPLETED, mode=P2P client)."""
@@ -54,10 +63,8 @@ async def _group_iface(timeout: float, fallback: str | None = None) -> str | Non
         m = re.search(r"\d+:\s+(p2p-(?!dev-)[^:@\s]+)", out.decode())
         if m:
             return m.group(1)
-        if fallback:
-            status = await _wpa(fallback, "status")
-            if "wpa_state=COMPLETED" in status and re.search(r"^mode=P2P", status, re.M):
-                return fallback
+        if fallback and _joined_on_parent(await _wpa(fallback, "status")):
+            return fallback
         await asyncio.sleep(0.3)
     return None
 

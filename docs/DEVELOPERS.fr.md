@@ -67,8 +67,8 @@ Le Pi n'abandonne jamais ; chaque panne mène à une nouvelle tentative :
 4. **mySPIN.** Le TFT annonce son point d'accès en JSON sur UDP 8158. Le Pi s'y connecte en
    TCP, fait la poignée de main mySPIN de Bosch et déclare les applications BMW.
 5. **Écrans.** Chaque écran de navigation demande ses images de son côté (`screen_id`,
-   taille). Le Pi répond à chaque FrameRequest par un JPEG exactement à cette taille, limité
-   à environ 30 Ko (ce que le TFT accepte). Quand le motard change d'écran, le Pi sonde les
+   taille). Le Pi répond à chaque FrameRequest par un JPEG de base 4:2:0 exactement à cette
+   taille, visant environ 60 Ko et jamais plus de 72 Ko (fixe, mesuré sur la moto). Quand le motard change d'écran, le Pi sonde les
    autres écrans (type 168) et réenregistre le nouveau (type 164), ce qui garde les deux
    écrans actifs dans une même session.
 6. **CarPlay.** L'iPhone se connecte à l'adaptateur en CarPlay sans fil ; l'adaptateur
@@ -96,7 +96,7 @@ implémentation indépendante sous licence MIT ; aucun code n'a été copié de 
 | `tftpush/wifi.py`, `tftpush/p2p.py` | Choix de l'interface Wi-Fi, `wpa_supplicant` dédié, connexion Wi-Fi Direct |
 | `tftpush/myspin.py`, `tftpush/session.py` | Paquets mySPIN, session TCP, images par écran, surveillance des démarrages bloqués |
 | `tftpush/carlinkit/` | Protocole USB Carlinkit, pilote de l'adaptateur, simulateur |
-| `tftpush/video.py` | Décodage H.264, image la plus récente, découpage pour la case carrée, JPEG par taille d'écran |
+| `tftpush/video.py` | Décodage H.264, image la plus récente, découpage pour la case carrée, JPEG par taille d'écran, préparé avant la demande du TFT |
 | `tftpush/carplay.py` | Relie adaptateur, vidéo, touches et son ; écrans d'état |
 | `tftpush/cards.py` | Les écrans d'état (dessinés par le code, sans fichiers image) |
 | `tftpush/carplay_input.py`, `tftpush/carplay_audio.py` | Touches vers CarPlay ; son de CarPlay vers la moto |

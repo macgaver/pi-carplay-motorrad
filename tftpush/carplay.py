@@ -69,8 +69,12 @@ class CarPlaySettings:
     wifi_5g: bool = True
     night: bool = False
     decoder: str = "sw"
-    jpeg_max_bytes: int = 32000
-    jpeg_target_bytes: int = 30000
+    # Frame size, fixed (no setting). On the bike (2026-12-15, wide screen, onboard 2.4 GHz
+    # Wi-Fi Direct) frames of 60-69 KB ran at 10-14 fps, 44-59 ms from request to frame, and
+    # looked far better than the old 30 KB target (quality 10-25, banded gradients). The
+    # BMW-side rabiauto app also aims under ~72 KB. The TFT needs baseline 4:2:0 JPEG.
+    jpeg_max_bytes: int = 72000
+    jpeg_target_bytes: int = 60000
     jpeg_sharp_still: bool = True
     jpeg_quality: int = 80
     jpeg_optimize: bool = True
@@ -126,8 +130,6 @@ class CarPlaySettings:
                    night=_on(night_text) if night_text != "auto" else False,
                    night_auto=night_auto, location=location,
                    decoder=(cfg.get("CARPLAY_DECODER", "sw") or "sw").lower(),
-                   jpeg_max_bytes=num("JPEG_MAX_BYTES", cls.jpeg_max_bytes),
-                   jpeg_target_bytes=num("JPEG_TARGET_BYTES", cls.jpeg_target_bytes),
                    jpeg_sharp_still=_on(cfg.get("JPEG_SHARP_STILL", "1")),
                    jpeg_quality=num("JPEG_QUALITY", cls.jpeg_quality),
                    jpeg_optimize=_on(cfg.get("JPEG_OPTIMIZE", "1")),
@@ -443,6 +445,8 @@ class CarPlaySource:
     def __init__(self, cp: CarPlay, width: int, height: int) -> None:
         self.cp = cp
         self.width, self.height = width, height
+        self._sent: dict[tuple[int, int], object] = {}
+        self._stats_at: float | None = None
 
     @property
     def version(self) -> object:
@@ -453,11 +457,29 @@ class CarPlaySource:
     def jpeg(self, w: int | None = None, h: int | None = None) -> bytes:
         w, h = w or self.width, h or self.height
         self.cp.picture_sent()
+        v = self.version
         if self.cp.live and not self.cp.prompting:
             data = self.cp.video.jpeg(w, h)
             if data:
+                # the encoder may hand out a picture one step older than v[2]
+                self._sent[(w, h)] = (v[0], v[1], self.cp.video.served_version(w, h))
                 return data
+        self._sent[(w, h)] = v
         return self.cp.card(w, h)
+
+    def sent_version(self, w: int | None = None, h: int | None = None) -> object:
+        """`version` of what jpeg(w, h) last returned; differs from `version` when a newer
+        picture is still to be sent."""
+        return self._sent.get((w or self.width, h or self.height))
+
+    def stats(self) -> str:
+        """Pictures decoded and JPEGs made per second since the last call, ms per JPEG."""
+        now = time.monotonic()
+        period = max(1e-3, now - (self._stats_at or now - 10.0))
+        self._stats_at = now
+        decoded, encoded, seconds = self.cp.video.take_stats()
+        return (f"CarPlay video: {decoded / period:.1f} pictures/s decoded, {encoded / period:.1f} JPEG/s, "
+                f"{1000 * seconds / encoded if encoded else 0:.0f} ms per JPEG")
 
     def add_key(self, key: KeyInput) -> None:
         pass

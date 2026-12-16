@@ -37,6 +37,21 @@ section 8 below.
   frames/s; ~48 KB shows but stalls now and then (9-13 frames/s); ~98 KB corrupts the picture.
   The old ~19 KB cap was a side effect of the alpha4 wrong-size bug. Default is now
   `JPEG_MAX_BYTES=32000`. The TFT answers each frame and asks again within 1-9 ms.
+  **Superseded 2026-12-15:** with the real dongle, 60-69 KB frames ran at 10-14 fps (44-59 ms
+  from request to frame, onboard 2.4 GHz Wi-Fi Direct) and looked far better: at 30 KB a
+  CarPlay map fell to JPEG quality 10-25 and banded. Frames now aim at 60 KB, cap 72 KB, and
+  the two `JPEG_*_BYTES` settings are gone. The commercial rabiauto app for these TFTs also
+  sends JPEG only (q80 down to q30, under ~72 KB), and checks baseline, 3 components, 4:2:0.
+  **Encode-ahead (2026-12-15):** the 44-59 ms were RGB conversion (~15 ms) + JPEG (~16-25 ms)
+  done only after the FrameRequest. Each new picture is now encoded as soon as it is decoded,
+  for every size asked in the last 2 s. Pi 4 bench with the map clip and a TFT that re-asks
+  at once: 14.1 -> 19.9 fps with a 20 fps source, 14.0 -> 29.5 fps with 30 fps, same ~61 KB.
+  On the bike at `CARPLAY_FPS=30`: steady 11-12 fps while panning, 31-33 ms request to frame.
+  Tried and reverted: one JPEG waiting per size, sent at once even if a newer picture came
+  (bench 17.7 fps against 14.7 with a TFT taking 55 ms). On the bike the TFT then took
+  100-150 ms per frame, so the frame sent was a cycle old: fluid, then frozen, then a jump.
+  Always the newest picture looks better. The log has a `CarPlay video:` line (pictures
+  decoded/s, JPEG/s, ms per JPEG) next to the per-screen fps.
 - **Optimised Huffman tables** (`JPEG_OPTIMIZE=1`) work on the TFT.
 - **CarPlay-like video through the whole service** (`TFTPUSH_CARPLAY_FAKE` with
   `tools/make_carplay_clip.py`'s day map, 1920x464): 8-9 frames/s at ~30 KB per frame, 43 ms

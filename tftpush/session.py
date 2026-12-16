@@ -180,6 +180,12 @@ class Session:
         try:
             assert builder is not None
             jpeg = await asyncio.to_thread(builder.jpeg, req.width or None, req.height or None)
+            # A source that hands out a ready frame one picture older than `version` (encode-
+            # ahead) says so; the newer picture then goes out on the next request.
+            if hasattr(builder, "sent_version"):
+                sent = builder.sent_version(req.width or None, req.height or None)
+                if sent is not None:
+                    version = sent
             if (self.protocol.state != myspin.State.READY
                     or self.protocol.pending_requests.get(sid) is not req or self._writer is None):
                 return
@@ -209,11 +215,18 @@ class Session:
             loop.call_soon_threadsafe(self._try_send_frame)
 
     def _log_stats(self, elapsed: float) -> None:
+        sent = False
         for sid, (n, size, wait) in sorted(self._stats.items()):
             if n:
+                sent = True
                 log.info("screen %d: %.1f fps, %.1f KB/frame, %.0f ms from request to frame",
                          sid, n / elapsed, size / n / 1000, 1000 * wait / n)
         self._stats.clear()
+        if sent and hasattr(self.builder, "stats"):
+            try:
+                log.info("%s", self.builder.stats())
+            except Exception:  # noqa: BLE001 - a log line must not end the session
+                log.debug("stats failed", exc_info=True)
 
     async def run(self, host: str, port: int, connect_timeout: float = 10.0, idle_timeout: float = 15.0) -> None:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), connect_timeout)

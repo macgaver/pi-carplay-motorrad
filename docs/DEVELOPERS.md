@@ -64,8 +64,8 @@ The Pi never gives up; every failure ends in a new attempt:
 4. **mySPIN.** The TFT announces its endpoint as JSON on UDP 8158. The Pi connects over TCP,
    runs the Bosch mySPIN handshake and declares the BMW apps.
 5. **Screens.** Each nav screen asks for frames on its own (`screen_id`, size). The Pi answers
-   each FrameRequest with one JPEG at exactly that size, capped at about 30 KB (what the TFT
-   accepts). When the rider switches screens, the Pi pings the other screens (type 168) and
+   each FrameRequest with one baseline 4:2:0 JPEG at exactly that size, aimed at about 60 KB
+   and never over 72 KB (fixed, measured on the bike). When the rider switches screens, the Pi pings the other screens (type 168) and
    registers the new one again (type 164), which keeps both screens alive in one session.
 6. **CarPlay.** The iPhone connects to the dongle over wireless CarPlay; the dongle sends
    H.264 video at 1920x464 over USB. The Pi decodes it in software (the Pi 4's hardware
@@ -91,7 +91,7 @@ independent MIT implementation; no code was copied from either project.
 | `tftpush/wifi.py`, `tftpush/p2p.py` | Wi-Fi interface choice, own `wpa_supplicant`, Wi-Fi Direct join |
 | `tftpush/myspin.py`, `tftpush/session.py` | mySPIN packets, TCP session, per-screen frames, stuck-start watchdog |
 | `tftpush/carlinkit/` | Carlinkit USB protocol, dongle driver, desk simulator |
-| `tftpush/video.py` | H.264 decoding, newest picture, small-nav cut, JPEG per screen size |
+| `tftpush/video.py` | H.264 decoding, newest picture, small-nav cut, JPEG per screen size, encoded ahead of the TFT's request |
 | `tftpush/carplay.py` | Ties dongle, video, keys and audio together; status screens |
 | `tftpush/cards.py` | The status screens (drawn in code, no image files) |
 | `tftpush/carplay_input.py`, `tftpush/carplay_audio.py` | Keys to CarPlay; CarPlay audio to the bike |
