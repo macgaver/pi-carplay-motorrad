@@ -112,6 +112,7 @@ class LiveVideo:
         self.frames_decoded = 0
         self.errors = 0
         self._latest = None  # av.VideoFrame
+        self._stream = 0  # reset invalidates work already running outside the lock
         self._lock = threading.Lock()
         self._q: queue.Queue = queue.Queue()
         self._listeners: list[Callable[[], None]] = []
@@ -144,7 +145,7 @@ class LiveVideo:
             self._thread.start()
         if self._q.qsize() >= self.max_backlog:
             # Decoder can't keep up: throw the backlog away and restart from a keyframe.
-            self._drain()
+            self._drain(keep_reset=True)
             self._need_key = True
             self._ask_keyframe("decoder backlog")
         if self._need_key:
@@ -157,8 +158,9 @@ class LiveVideo:
     def reset(self) -> None:
         """The phone went away: forget the picture; the next stream starts from a keyframe."""
         self._drain()
-        self._need_key = True
         with self._lock:
+            self._stream += 1
+            self._need_key = True
             self._latest = None
             self.size = None
             self.version += 1
@@ -181,12 +183,16 @@ class LiveVideo:
         if cb in self._listeners:
             self._listeners.remove(cb)
 
-    def _drain(self) -> None:
+    def _drain(self, *, keep_reset: bool = False) -> None:
+        # Dropping a backlog must still leave the next stream a clean decoder.
+        pending_reset = False
         try:
             while True:
-                self._q.get_nowait()
+                if self._q.get_nowait() is _RESET:
+                    pending_reset = True
         except queue.Empty:
-            pass
+            if keep_reset and pending_reset:
+                self._q.put(_RESET)
 
     def _ask_keyframe(self, why: str) -> None:
         now = time.monotonic()
@@ -249,11 +255,15 @@ class LiveVideo:
         ctx = self._open(prefer_hw)
         errors_in_row = 0
         while True:
+            # Snapshot before dequeue so even a reset just after get() is detected.
+            stream = self._stream
             waiting = self.sharp_encoder is not None and not self.sharp and self._latest is not None
             try:
                 item = self._q.get(timeout=self.settle if waiting else None)
             except queue.Empty:
                 with self._lock:
+                    if stream != self._stream:
+                        continue
                     self.sharp = True
                     self.version += 1
                 self._notify()
@@ -263,11 +273,14 @@ class LiveVideo:
             if item is _RESET:
                 ctx = self._open(prefer_hw)
                 self._held = b""
+                errors_in_row = 0
                 continue
             try:
                 for pkt in self._packets(item):
                     for frame in ctx.decode(pkt):
                         with self._lock:
+                            if stream != self._stream:
+                                break
                             self._latest = frame
                             self.sharp = False
                             self.size = (frame.width, frame.height)
@@ -277,10 +290,13 @@ class LiveVideo:
                         self._notify()
                 errors_in_row = 0
             except Exception as exc:  # noqa: BLE001 - corrupt or partial data
+                with self._lock:
+                    if stream != self._stream:
+                        continue
+                    self._need_key = True
                 self.errors += 1
                 errors_in_row += 1
                 log.debug("decode error: %s", exc)
-                self._need_key = True
                 self._ask_keyframe("decode error")
                 if errors_in_row >= 5 and self.decoder_name != "h264":
                     log.warning("hardware decoder keeps failing; using software decoding")
@@ -335,6 +351,7 @@ class LiveVideo:
         """Encode the newest picture for `size` into the cache, unless it is there already or
         another thread is encoding it. Called by the ahead thread and by jpeg()."""
         with self._lock:
+            stream = self._stream
             frame, version, sharp = self._latest, self.version, self.sharp
             cached = self._cache.get(size)
             if frame is None or (cached and cached[0] >= version) or self._inflight.get(size, -1) >= version:
@@ -354,7 +371,7 @@ class LiveVideo:
                 if data is not None:
                     self.encodes += 1
                     self.encode_seconds += time.perf_counter() - t0
-                    if cached is None or cached[0] < version:
+                    if stream == self._stream and (cached is None or cached[0] < version):
                         self._cache[size] = (version, data)
                 self._cv.notify_all()
 

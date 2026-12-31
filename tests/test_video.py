@@ -483,3 +483,67 @@ def test_small_nav_cut_follows_the_map_on_the_carplay_dashboard():
     d.rectangle((1442, 0, 1448, 463), fill=(10, 10, 20))             # gap before the widgets
     d.rectangle((1449, 0, 1919, 463), fill=(70, 70, 90))             # widgets
     assert abs(map_center(dash) - 771) <= 2                           # middle of the map area
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_reset_while_decoding_discards_the_old_picture(monkeypatch, reconnect):
+    v = LiveVideo(ahead=False, max_backlog=1)
+    started, resume = threading.Event(), threading.Event()
+    packets = v._packets
+    open_decoder = v._open
+    opens = []
+
+    def record_open(prefer_hw):
+        opens.append(prefer_hw)
+        return open_decoder(prefer_hw)
+
+    def blocked(data):
+        started.set()
+        resume.wait(5)
+        return packets(data)
+
+    monkeypatch.setattr(v, "_open", record_open)
+    monkeypatch.setattr(v, "_packets", blocked)
+    first = split_access_units(TEST_CLIP.read_bytes())[0]
+    v.feed(first)
+    try:
+        assert started.wait(5)
+        v.reset()
+        if reconnect:
+            v.feed(first)  # the reset marker alone fills the one-entry backlog
+    finally:
+        resume.set()
+        v.close()
+        v._thread.join(5)
+    assert not v._thread.is_alive()
+    if reconnect:
+        assert len(opens) == 2  # the new stream got a fresh decoder
+        assert v.frames_decoded == 1 and v.jpeg(320, 80)
+    else:
+        assert not v.has_picture and v.jpeg(320, 80) is None
+
+
+def test_reset_while_encoding_cannot_return_an_old_jpeg():
+    started, resume = threading.Event(), threading.Event()
+
+    class Slow(JpegEncoder):
+        def encode(self, img, key=None):
+            started.set()
+            resume.wait(5)
+            return super().encode(img, key)
+
+    v = LiveVideo(encoder=Slow(), ahead=False)
+    v.feed(split_access_units(TEST_CLIP.read_bytes())[0])
+    _wait(lambda: v.has_picture)
+    results = []
+    worker = threading.Thread(target=lambda: results.append(v.jpeg(320, 80)))
+    worker.start()
+    try:
+        assert started.wait(5)
+        v.reset()
+    finally:
+        resume.set()
+        worker.join(5)
+        v.close()
+    assert results == [None]
+    assert v.served_version(320, 80) is None
