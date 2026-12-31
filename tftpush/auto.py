@@ -468,6 +468,7 @@ class Daemon:
         self._bluez_owner: str | None = None  # bluetoothd's bus name when we set it up
         self._bt_bad = 0
         self._update_check: asyncio.Task | None = None
+        self._update_deferred = False
         self.update_prompt = None  # update.UpdatePrompt, when a new version is ready
 
     # -- small helpers ----------------------------------------------------------
@@ -495,17 +496,27 @@ class Daemon:
             subprocess.run(["hciconfig", "hci0", "class", bt.PHONE_CLASS], check=False,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def _tft_active(self, active: bool) -> None:
+        # The updater also runs outside this process (timer and NetworkManager).
+        # A plain Wi-Fi client on a USB adapter may never create a p2p-* interface.
+        marker = wifi.RUN_DIR / "tft-active"
+        try:
+            if active:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+            else:
+                marker.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("could not signal TFT activity to updater: %s", exc)
+
     async def _wifi_prepare(self) -> str:
+        # RFCOMM has answered. Start taking the radio immediately, even if a
+        # release check is still waiting for the network or downloading.
+        self._update_deferred = True
+        self._tft_active(True)
         reset = getattr(self, "_wifi_reset", None)
         if reset is not None:
-            await reset  # never let the start-up hand-back undo our take-over
-        check = self._update_check
-        if check is not None and not check.done():
-            # The Bluetooth half of the link is done; the radio is next, and on a Pi without a
-            # USB adapter it is the one the update download uses. Shielded: a session given up
-            # meanwhile must not cancel the update check.
-            log.info("Wi-Fi Direct waits for the update check (home Wi-Fi)")
-            await asyncio.shield(check)
+            await asyncio.shield(reset)  # a cancelled handshake must not cancel the hand-back
         ifaces = wifi.list_ifaces()
         chosen = wifi.choose(ifaces, self.cfg["P2P_IFACE"])
         if chosen is None:
@@ -516,8 +527,12 @@ class Daemon:
         return await wifi.prepare(chosen)
 
     async def _wifi_release(self, _name: str | None) -> None:
-        if self._iface:
-            await wifi.release(self._iface)
+        try:
+            if self._iface:
+                await wifi.release(self._iface)
+        finally:
+            self._iface = None
+            self._tft_active(False)
 
     async def _give_back_onboard_wifi(self) -> None:
         for iface in wifi.list_ifaces():
@@ -620,11 +635,18 @@ class Daemon:
         try:
             if getattr(self, "_wifi_reset", None) is not None:
                 await self._wifi_reset   # the onboard radio must be NetworkManager's again
+            if self._update_deferred:
+                return
             version = await update.check_at_power_up(self.cfg)
         except Exception as exc:  # noqa: BLE001 - an update must never keep the bike from CarPlay
             log.warning("update check failed: %s: %s", type(exc).__name__, exc)
             return
         if not version:
+            return
+        if self._update_deferred:
+            # A completed package stays ready for next boot. Never auto-install
+            # or put a late prompt over a ride that has already started.
+            log.info("TFT answered during update check; keeping %s for next boot", version)
             return
         if self.carplay is None:
             log.info("update %s is ready, but CARPLAY is off so the TFT can't ask; "
@@ -774,8 +796,8 @@ class Daemon:
         # the home Wi-Fi from bmw-carplay.txt down until a session ends. Hand it back now; the
         # session takes it again once the TFT answers. In the background: costs ~1 s.
         self._wifi_reset = asyncio.create_task(self._give_back_onboard_wifi())
-        # Meanwhile, look for an update on the home Wi-Fi. The TFT link starts its Bluetooth
-        # part at once; only its Wi-Fi Direct step waits for this (see _wifi_prepare).
+        # Clear a marker left by an interrupted service before looking for updates.
+        self._tft_active(False)
         self._update_check = asyncio.create_task(self._check_update())
         # Temperature and under-voltage in the journal, for reading after a ride.
         self._thermal = asyncio.create_task(thermal.watch())

@@ -91,14 +91,35 @@ network_ok() {  # home Wi-Fi profile (from WIFI_SSID) or Ethernet; "any": any co
     return 1
 }
 
-tft_link_up() {  # the Wi-Fi Direct group to the TFT is up
+tft_link_up() {  # from the Bluetooth answer through Wi-Fi teardown
+    [ -e "$RUN_DIR/tft-active" ] && return 0
     local d
     for d in "$SYS_NET"/p2p-*; do [ -e "$d" ] && return 0; done
     return 1
 }
 
+# Only interrupt automatic HTTP transfers. Verification, publishing a ready
+# package and installing one must never be killed halfway through.
+fetch() {
+    if [ "$action" != download ] || [ -n "$force" ]; then
+        curl "$@"; return
+    fi
+    tft_link_up && return 1
+    curl "$@" &
+    local pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if tft_link_up; then
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return 1
+        fi
+        sleep 0.25
+    done
+    wait "$pid"
+}
+
 latest_tag() {  # tag of the latest (non-draft, non-prerelease) release
-    curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
+    fetch -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
         "https://api.github.com/repos/$REPO/releases/latest" \
         | python3 -c 'import json, re, sys
 t = json.load(sys.stdin)["tag_name"]
@@ -132,7 +153,12 @@ download() {  # $1 force, $2 "check": only report
         if tft_link_up; then say "TFT link is up: not looking now"; return 0; fi
     fi
 
-    tag=$(latest_tag) || { say "could not reach GitHub"; return 1; }
+    tag=$(latest_tag) || {
+        if [ "$action" = download ] && [ -z "$force" ] && tft_link_up; then
+            say "TFT connected: deferring release check"; return 0
+        fi
+        say "could not reach GitHub"; return 1
+    }
     latest=${tag#v}
     if ! newer "$latest" "$cur"; then say "up to date ($cur; latest release $latest)"; return 0; fi
     if [ -n "$check" ]; then say "update available: $cur -> $latest"; return 0; fi
@@ -149,9 +175,13 @@ download() {  # $1 force, $2 "check": only report
     rm -rf "$dl"; mkdir -p "$dl"
     # Wi-Fi lost on the way out of the garage: a stalled transfer gives up after 20 s.
     local slow=(--speed-limit 1000 --speed-time 20)
-    if ! curl -fsSL --retry 2 "${slow[@]}" --max-time 600 -o "$dl/$PKG" "$base/$PKG" \
-        || ! curl -fsSL --retry 2 "${slow[@]}" --max-time 60 -o "$dl/$PKG.sig" "$base/$PKG.sig"; then
-        say "download of $latest failed"; rm -rf "$dl"; return 1
+    if ! fetch -fsSL --retry 2 "${slow[@]}" --max-time 600 -o "$dl/$PKG" "$base/$PKG" \
+        || ! fetch -fsSL --retry 2 "${slow[@]}" --max-time 60 -o "$dl/$PKG.sig" "$base/$PKG.sig"; then
+        rm -rf "$dl"
+        if [ "$action" = download ] && [ -z "$force" ] && tft_link_up; then
+            say "TFT connected: deferring download of $latest"; return 0
+        fi
+        say "download of $latest failed"; return 1
     fi
     verified "$dl/$PKG" || { rm -rf "$dl"; return 1; }
     local pkgver

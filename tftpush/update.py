@@ -2,11 +2,8 @@
 
 1. Right after power-up, if the home Wi-Fi (WIFI_SSID in bmw-carplay.txt) is there, look for
    a newer GitHub release and download it (tftpush-update --download: signature checked,
-   kept in /var/lib/tftpush/update/ready). The BMW link does its Bluetooth part meanwhile;
-   only its Wi-Fi Direct step waits, because on a Pi without a USB Wi-Fi adapter it takes
-   the same radio. The wait ends as soon as the home Wi-Fi connects, or NetworkManager
-   fails to connect to it (wrong password, no DHCP), or the Wi-Fi scan shows it isn't
-   around (a few seconds away from home).
+   kept in /var/lib/tftpush/update/ready). Once the TFT answers over Bluetooth, Wi-Fi
+   Direct takes priority and automatic transfers yield the radio.
 2. If a new version is ready, the TFT asks "Update now / Not now" over the status card or
    CarPlay. UP/DOWN (or the wheel) choose, RIGHT/OK confirm, LEFT/BACK = not now. No answer
    within PROMPT_TIMEOUT seconds of the question showing = not now.
@@ -18,12 +15,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import signal
 import subprocess
 import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from . import wifi
 from .cards import Card
 from .myspin import Key, KeyAction, KeyInput
 
@@ -43,14 +43,21 @@ Runner = Callable[..., Awaitable[tuple[int, str]]]
 async def _run(*cmd: str, timeout: float = 15.0) -> tuple[int, str]:
     try:
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.STDOUT)
+                                                    stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     except FileNotFoundError:
         return 127, ""
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        # Killing just the shell leaves curl with the updater lock and no
+        # parent watching for the TFT. Only this check owns this process group.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         return 124, ""
     return proc.returncode or 0, out.decode(errors="replace")
 
@@ -103,6 +110,9 @@ async def wait_for_network(cfg: dict[str, str], run: Runner = _run, clock=time.m
     start = clock()
     tried = False
     while True:
+        if (wifi.RUN_DIR / "tft-active").exists():
+            log.info("TFT connected, ending the home network check")
+            return False
         rc, active = await run("nmcli", "-t", "-f", "NAME,TYPE,STATE", "connection", "show", "--active")
         if rc == 127:
             return False

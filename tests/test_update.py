@@ -251,36 +251,6 @@ def test_daemon_asks_on_the_tft_when_a_download_is_ready(tmp_path, monkeypatch):
     assert started == [1] and d.update_prompt.state == "updating"
 
 
-def test_only_the_wifi_direct_step_waits_for_the_update_check(tmp_path, monkeypatch):
-    """The Bluetooth half of the TFT link runs during the update check; taking the radio waits."""
-    from tftpush import auto, wifi
-
-    d = auto.Daemon(tmp_path / "bmw-carplay.txt", tmp_path)
-    took_radio = []
-    iface = wifi.WifiIface("wlan0", "sdio")
-    monkeypatch.setattr(wifi, "list_ifaces", lambda: [iface])
-    monkeypatch.setattr(wifi, "choose", lambda ifaces, want: iface)
-
-    async def prepare(i):
-        took_radio.append(i.name)
-        return i.name
-    monkeypatch.setattr(wifi, "prepare", prepare)
-
-    async def go():
-        done = asyncio.Event()
-        d._update_check = asyncio.create_task(done.wait())
-        session = asyncio.create_task(d._wifi_prepare())
-        await asyncio.sleep(0.05)
-        assert took_radio == []              # still downloading: the radio stays with the home Wi-Fi
-        session.cancel()                     # a session given up meanwhile...
-        await asyncio.sleep(0)
-        assert not d._update_check.cancelled()   # ...doesn't stop the update check
-        session = asyncio.create_task(d._wifi_prepare())
-        done.set()
-        assert await session == "wlan0" and took_radio == ["wlan0"]
-    asyncio.run(go())
-
-
 def test_daemon_goes_back_to_carplay_if_the_install_cannot_start(tmp_path, monkeypatch):
     from tftpush import auto
 

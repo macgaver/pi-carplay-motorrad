@@ -161,7 +161,9 @@ Laissez le Wi-Fi et le Bluetooth de l'iPhone activés : CarPlay sans fil a besoi
 ## Mises à jour
 
 Si votre Wi-Fi maison est sur la carte (étape 4), le boîtier cherche une nouvelle version
-chaque fois qu'il démarre à la maison. S'il y en a une, l'écran de la moto demande :
+chaque fois qu'il démarre à la maison. Si la moto se connecte pendant le téléchargement,
+celui-ci s'arrête pour laisser démarrer CarPlay. Le boîtier pourra réessayer au retour
+à la maison. Si une mise à jour est prête avant la connexion, l'écran de la moto demande :
 
 ![Nouvelle version prête : Update now (mettre à jour) ou Not now (plus tard)](docs/screen-update.jpg)
 

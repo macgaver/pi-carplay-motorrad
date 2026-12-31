@@ -157,7 +157,9 @@ Keep the iPhone's Wi-Fi and Bluetooth on: wireless CarPlay needs both.
 ## Updates
 
 If your home Wi-Fi is on the card (step 4), the box looks for a new version each time it
-starts at home. When there is one, the bike's screen asks:
+starts at home. If the bike connects during a download, the download stops so CarPlay
+can start. The box can try again when you return home. When an update is ready before
+the bike connects, the bike's screen asks:
 
 ![New version ready: Update now or Not now](docs/screen-update.jpg)
 

@@ -97,22 +97,21 @@ everything in `image/rootfs`, and `image/update-hook.sh`. That hook runs on the 
 the copy; put whatever the next version needs there (a new apt package, a unit to
 enable). It never touches `bmw-carplay.txt`, so the rider's settings stay as they are.
 
-On the Pi, nothing is installed without the rider saying so:
+At power-up, the bike has priority over automatic downloads.
 
-1. At power-up, if the home Wi-Fi (`WIFI_SSID`) is in range, tftpush looks for a newer
-   release and downloads it. The BMW link does its Bluetooth part meanwhile; only its
-   Wi-Fi Direct step (which takes the same radio on a Pi without a USB adapter) waits.
-   The wait ends as soon as the home Wi-Fi connects, fails to connect (wrong password,
-   no DHCP), or the Wi-Fi scan shows it isn't around (a few seconds away from home); 25 s
-   at most. With no Wi-Fi set up there is no wait.
+1. On home Wi-Fi, tftpush looks for a newer release while Bluetooth connects. As soon
+   as the TFT answers over RFCOMM, Wi-Fi Direct can take the radio. Automatic transfers
+   stop, partial downloads are discarded and previously verified packages stay ready.
+   A check that finishes after the bike answers cannot trigger a prompt or installation
+   during that ride.
 2. Downloaded (signature checked)? The TFT shows **New version ready** with
    **Update now / Not now**, over CarPlay. UP/DOWN choose, RIGHT confirms, LEFT = not now.
    No answer in 90 s = not now. "Not now" asks again at the next power-up at home.
 3. **Update now**: the TFT shows "Updating", tftpush stops, the files are installed, and
    tftpush starts again on the new version (about a minute). If it doesn't stay up, the
    old files are put back and that version isn't offered again.
-4. The download failed (rode off, Wi-Fi lost)? CarPlay as usual; a stalled download gives
-   up after 20 s.
+4. If the bike has never displayed a picture, the existing recovery path can install
+   a ready release before the TFT connects, since the rider cannot see a prompt.
 
 `tftpush-update.timer` (3 minutes after boot, then every 6 hours) and NetworkManager (a
 connection came up) also download a new release when parked at home with no TFT link, so
