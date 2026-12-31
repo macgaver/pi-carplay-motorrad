@@ -1,7 +1,7 @@
 """Talks to the Carlinkit dongle over USB and keeps that link alive.
 
 Blocking USB reads and writes run in two threads; everything else is asyncio. The link is
-restarted (USB reset, open, init) on any USB error, on Unplugged-then-silence, or when the
+restarted (USB reset, open, init) on USB errors, incomplete transfers that stall, or when the
 dongle goes quiet while a phone is connected -- the same lesson as the mySPIN dead-link
 watchdog: a link that is silently dead must not stall the box forever.
 """
@@ -108,9 +108,11 @@ class UsbTransport:
         import usb.core
 
         try:
-            self._out.write(data, 2000)
+            written = self._out.write(data, 2000)
         except usb.core.USBError as exc:
             raise OSError(f"USB write: {exc}") from exc
+        if written != len(data):
+            raise OSError(f"short USB write: {written} of {len(data)} bytes")
 
     def close(self) -> None:
         import usb.util
@@ -130,14 +132,24 @@ def _preview(payload: bytes, n: int = 48) -> str:
     return head.hex(" ") + (" ..." if len(payload) > n else "")
 
 
-def read_message(t: Transport, stop: threading.Event) -> P.Message | None:
+def read_message(t: Transport, stop: threading.Event, stall_timeout: float = 15.0) -> P.Message | None:
     """One message: a 16-byte header transfer, then the payload. None when stopping."""
+    # Between messages a dongle waiting for a phone may stay quiet indefinitely.
+    # Once a header starts, keep the same watchdog across the header/payload boundary.
+    last_progress: float | None = None
+
     def exact(n: int) -> bytes | None:
+        nonlocal last_progress
         buf = bytearray()
         while len(buf) < n:
             if stop.is_set():
                 return None
-            buf += t.read(n - len(buf), 0.5)
+            chunk = t.read(n - len(buf), 0.5)
+            if chunk:
+                buf += chunk
+                last_progress = time.monotonic()
+            elif last_progress is not None and time.monotonic() - last_progress >= stall_timeout:
+                raise ConnectionError(f"incomplete USB message: no progress for {stall_timeout:g} s")
         return bytes(buf)
 
     head = exact(P.HEADER_SIZE)
@@ -254,7 +266,7 @@ class Dongle:
         def reader() -> None:
             try:
                 while not stop.is_set():
-                    m = read_message(transport, stop)
+                    m = read_message(transport, stop, self.silence_timeout)
                     if m is not None:
                         post(m)
             except Exception as exc:  # noqa: BLE001

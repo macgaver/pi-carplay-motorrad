@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from tftpush.carlinkit import protocol as P
-from tftpush.carlinkit.dongle import Dongle, DongleNotFound, read_message
+from tftpush.carlinkit.dongle import Dongle, DongleNotFound, UsbTransport, read_message
 from tftpush.carlinkit.fake_dongle import FakeDongle, split_access_units, TEST_CLIP
 from tftpush.carplay_audio import AudioOut
 from tftpush.carplay_input import SELECT, KeyRelay, parse_keymap
@@ -94,6 +94,47 @@ def test_read_message_survives_tiny_usb_reads():
     assert m.type == P.MsgType.VIDEO and m.payload == bytes(range(200))
 
 
+def test_read_message_allows_idle_and_resets_timeout_on_progress(monkeypatch):
+    """An idle dongle has no deadline. Only a gap inside a message counts."""
+    data = P.command(P.Cmd.FRAME)
+    idle = [b""] * 80     # 40 seconds before the first byte
+    gap = [b""] * 20      # 10 seconds each, below the 15-second stall timeout
+    chunks = iter([*idle, data[:3], *gap, data[3:16], *gap, data[16:17], *gap, data[17:]])
+
+    class Reader:
+        now = 0.0
+
+        def read(self, size, timeout):
+            chunk = next(chunks)
+            if not chunk:
+                self.now += timeout
+            return chunk
+
+        def monotonic(self):
+            return self.now
+
+    usb = Reader()
+    monkeypatch.setattr("tftpush.carlinkit.dongle.time", usb)
+    assert read_message(usb, threading.Event()) == P.Message(P.MsgType.COMMAND, data[16:])
+
+
+def test_usb_write_checks_transferred_byte_count():
+    pytest.importorskip("usb.core")
+
+    class Endpoint:
+        missing = 0
+
+        def write(self, data, timeout):
+            return len(data) - self.missing
+
+    ep = Endpoint()
+    usb = UsbTransport(None, None, ep, 0)
+    usb.write(P.heartbeat())
+    ep.missing = 1
+    with pytest.raises(OSError, match="short USB write"):
+        usb.write(P.heartbeat())
+
+
 def test_clip_splits_into_one_unit_per_picture():
     units = split_access_units(TEST_CLIP.read_bytes())
     assert len(units) == 30
@@ -174,6 +215,32 @@ def test_dongle_restarts_after_usb_loss():
         task.cancel()
         return d
     assert asyncio.run(go()).opens == 2
+
+
+@pytest.mark.parametrize("cut", [3, P.HEADER_SIZE, P.HEADER_SIZE + 1],
+                         ids=["partial-header", "missing-payload", "partial-payload"])
+def test_dongle_recovers_from_stalled_usb_message_while_waiting(cut):
+    """The connected-phone watchdog is inactive during initialisation."""
+    class Stalled(FakeDongle):
+        def write(self, data):
+            pass  # accept host writes but never finish the first reply
+
+    async def go():
+        stalled = Stalled()
+        stalled._to_host.put(P.command(P.Cmd.FRAME)[:cut])
+        transports = iter([stalled, FakeDongle(phone_after=0.05)])
+        events = []
+        d = _dongle(lambda: next(transports), events, silence_timeout=0.3)
+        task = asyncio.create_task(d.run_forever())
+        try:
+            await _until(lambda: any(isinstance(e, P.VideoFrame) for e in events), timeout=3)
+            assert stalled._stop.is_set()
+            assert d.opens == 2 and d.state == "connected"
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(go())
 
 
 def test_dongle_watchdog_trips_when_a_connected_dongle_goes_silent():
