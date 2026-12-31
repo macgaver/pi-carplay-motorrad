@@ -7,8 +7,10 @@ DefaultDependencies=no
 After=systemd-modules-load.service systemd-udev-trigger.service local-fs.target sys-kernel-config.mount
 Wants=sys-kernel-config.mount
 RequiresMountsFor=/boot/firmware
-# The night-mode choice at power-up and the log timestamps need the right time.
-Before=tftpush.service time-sync.target sysinit.target
+# Start early but let sysinit and BlueZ proceed during the optional clock probe.
+# Finish before the night-mode decision and before NetworkManager can bring
+# up a link for internet time sync. Keep this ordering even on a slow probe.
+Before=tftpush.service time-sync.target NetworkManager.service
 Wants=time-sync.target
 
 [Service]

@@ -136,3 +136,26 @@ def test_save_only_after_an_internet_sync(pi):
     assert "not synced" in pi.run("save", SYNCED_FLAG=str(pi.cfg.parent / "nope"))
     assert "module set" in pi.run("save", SYNCED_FLAG=str(pi.cfg))
     assert any("--systohc" in c for c in pi.calls())
+
+
+def test_probe_can_overlap_bluetooth_but_precedes_clock_consumers():
+    units = SCRIPT.parents[3] / "etc/systemd/system"
+    rtc = (units / "tftpush-rtc.service").read_text().splitlines()
+    daemon = (units / "tftpush.service").read_text().splitlines()
+
+    def targets(lines, key):
+        # systemd allows repeating a dependency directive.
+        return {name for line in lines if line.startswith(key + "=")
+                for name in line.partition("=")[2].split()}
+
+    # sysinit pulls in the probe. With default dependencies disabled it
+    # doesn't have to wait for it, so basic.target and BlueZ can start.
+    assert "sysinit.target" in targets(rtc, "WantedBy")
+    assert "DefaultDependencies=no" in rtc
+    before = targets(rtc, "Before")
+    assert before.isdisjoint({"sysinit.target", "basic.target", "bluetooth.service"})
+    assert {"tftpush.service", "time-sync.target", "NetworkManager.service"} <= before
+    assert "Type=oneshot" in rtc
+    assert "/boot/firmware" in targets(rtc, "RequiresMountsFor")
+    assert "local-fs.target" in targets(rtc, "After")
+    assert "bluetooth.service" in targets(daemon, "After")

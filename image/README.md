@@ -48,6 +48,19 @@ first boot, skips camera/display probing, boot delay and splash, uses a quiet ke
 and disables services a bike box doesn't need (wait-for-network, automatic apt updates,
 man-db, keyboard setup, e2scrub).
 
+The battery clock probe can run alongside system initialisation and Bluetooth.
+CarPlay and NetworkManager still wait for the probe so the clock can be set before
+the day/night decision and network time sync. On a Pi without a clock module,
+set `RTC=off` in `bmw-carplay.txt` to skip the probe entirely. The default
+`RTC=auto` allows up to three seconds for a newly loaded driver to find a module.
+Only the part of this wait that exceeds other startup work can delay CarPlay.
+
+To check the order on the Pi after booting, run
+`systemd-analyze critical-chain tftpush.service` and
+`journalctl -b -o short-monotonic -u tftpush-rtc -u bluetooth -u tftpush`.
+Compare several ordinary boots with the same peripherals. The first boot of
+a new image includes extra setup.
+
 The biggest gain can't be set from the SD card. By default the Pi 4 bootloader tries USB
 boot **before** the SD card (`BOOT_ORDER=0xf14`). With the dongle and a hub plugged in, that
 cost about 27 s on every power-up. Set it once on each Pi:
