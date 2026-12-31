@@ -6,6 +6,7 @@ ConditionPathExists=/etc/tftpush/update-signing.pub
 
 [Service]
 Type=oneshot
+Environment=WAIT_FOR_SYNC=1
 ExecStart=/usr/local/sbin/tftpush-update --download
 Nice=10
 IOSchedulingClass=idle

@@ -118,6 +118,13 @@ On the Pi, nothing is installed without the rider saying so:
 connection came up) also download a new release when parked at home with no TFT link, so
 the next power-up can ask straight away. They never install.
 
+On a Pi without a battery clock, the date at boot can be too old for GitHub's HTTPS
+certificate. Automatic downloads require the systemd-timesyncd sync flag from this
+boot. If it is missing, the power-up check returns immediately so Wi-Fi Direct can
+proceed. The background service waits up to one minute, then checks the network and
+TFT link again before downloading. If time is still unsynchronized, the next timer
+or network event can retry. Manual checks and installs keep their usual behaviour.
+
 ```sh
 sudo tftpush-update --check          # is there a newer release?
 sudo tftpush-update --now            # download and install now (SSH)

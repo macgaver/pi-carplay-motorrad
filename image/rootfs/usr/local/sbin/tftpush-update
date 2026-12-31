@@ -34,6 +34,7 @@ main() {
     RUN_DIR=${RUN_DIR:-/run/tftpush}
     SYS_NET=${SYS_NET:-/sys/class/net}
     HEALTH_WAIT=${HEALTH_WAIT:-25}
+    SYNCED_FLAG=${SYNCED_FLAG:-/run/systemd/timesync/synchronized}
     PKG=auto-update.pkg
     READY=$STATE/ready
 
@@ -52,6 +53,23 @@ main() {
 
     mkdir -p "$STATE"
     exec 9>"$STATE/lock"
+    # Only the timer/NetworkManager service can wait. Wi-Fi Direct waits on
+    # the power-up caller. Leave the lock free until the clock is ready.
+    if [ "$action" = download ] && [ -z "$force" ] && [ ! -e "$SYNCED_FLAG" ]; then
+        if [ "${WAIT_FOR_SYNC:-0}" = 1 ]; then
+            download_allowed || return 0
+            local i
+            for ((i = 0; i < 60; i++)); do
+                [ -e "$SYNCED_FLAG" ] && break
+                sleep 1
+            done
+        fi
+        if [ ! -e "$SYNCED_FLAG" ]; then
+            say "clock not synchronized yet: deferring the update check"
+            return 0
+        fi
+    fi
+
     if [ "$action" = install ] || [ "$action" = now ]; then
         flock -w 30 9 || { say "another update is running"; return 1; }
     elif ! flock -n 9; then
@@ -119,17 +137,24 @@ verified() {  # $1 package: signed by our key, and only safe paths inside
     fi
 }
 
-download() {  # $1 force, $2 "check": only report
-    local force=$1 check=${2:-} mode cur tag latest
+download_allowed() {
+    local mode
     mode=$(get AUTO_UPDATE | tr '[:upper:]' '[:lower:]'); mode=${mode:-on}
+    case "$mode" in off|no|0|false) say "AUTO_UPDATE=$mode: no updates"; return 1 ;; esac
+    network_ok "$mode" || { say "not on the home Wi-Fi or Ethernet: not looking"; return 1; }
+    if tft_link_up; then say "TFT link is up: not looking now"; return 1; fi
+    return 0
+}
+
+download() {  # $1 force, $2 "check": only report
+    local force=$1 check=${2:-} cur tag latest
     [ -f "$PUBKEY" ] || { say "no $PUBKEY: cannot check signatures, no updates"; return 1; }
     cur=$(current)
     # A ready version that is not newer than what runs (installed by hand, ...) is stale.
     if [ -f "$READY/VERSION" ] && ! newer "$(cat "$READY/VERSION")" "$cur"; then rm -rf "$READY"; fi
     if [ -z "$force" ] && [ -z "$check" ]; then
-        case "$mode" in off|no|0|false) say "AUTO_UPDATE=$mode: no updates"; return 0 ;; esac
-        network_ok "$mode" || { say "not on the home Wi-Fi or Ethernet: not looking"; return 0; }
-        if tft_link_up; then say "TFT link is up: not looking now"; return 0; fi
+        # The rider may have left home or connected to the TFT during clock sync.
+        download_allowed || return 0
     fi
 
     tag=$(latest_tag) || { say "could not reach GitHub"; return 1; }
