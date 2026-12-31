@@ -25,6 +25,7 @@ from .myspin import KeyInput
 log = logging.getLogger("tftpush.video")
 
 _RESET = object()
+_MAX_PREFIX = 64 * 1024  # cap repeated parameter sets while waiting for a picture
 
 
 def nal_types(data: bytes) -> set[int]:
@@ -148,10 +149,13 @@ class LiveVideo:
             self._need_key = True
             self._ask_keyframe("decoder backlog")
         if self._need_key:
-            if not has_keyframe(data):
+            types = nal_types(data)
+            if 5 in types:
+                self._need_key = False
+            elif 1 in types or types.isdisjoint({7, 8}):
                 self._ask_keyframe("waiting for a keyframe")
                 return
-            self._need_key = False
+            # Pass standalone SPS/PPS to _packets without letting P-frames through.
         self._q.put(data)
 
     def reset(self) -> None:
@@ -239,7 +243,8 @@ class LiveVideo:
 
         data = self._held + data
         if not nal_types(data) & {1, 5}:      # no coded slice (non-IDR / IDR) yet
-            self._held = data
+            # Bound the buffered prefix if the dongle keeps repeating settings.
+            self._held = data if len(data) <= _MAX_PREFIX else b""
             return []
         self._held = b""
         return [av.Packet(data)]

@@ -247,7 +247,8 @@ def test_each_dongle_picture_shows_at_once_not_when_the_next_one_comes():
     v.close()
 
 
-def test_a_dongle_message_with_only_stream_settings_waits_for_the_picture():
+@pytest.mark.parametrize("after_reset", [False, True])
+def test_a_dongle_message_with_only_stream_settings_waits_for_the_picture(after_reset):
     units = split_access_units(TEST_CLIP.read_bytes())
     first = units[0]
     i = first.find(b"\x00\x00\x00\x01\x65")          # the IDR slice of the first picture
@@ -255,12 +256,16 @@ def test_a_dongle_message_with_only_stream_settings_waits_for_the_picture():
         i = first.find(b"\x00\x00\x01\x65")
     assert i > 0, "test clip starts with SPS/PPS + IDR"
     v = LiveVideo(ahead=False)
-    v.feed(first)                                    # whole: settings + picture
-    _wait(lambda: v.frames_decoded == 1)
-    v.reset()
-    v._q.put(first[:i])                              # settings alone: nothing to show yet
-    v._q.put(first[i:])                              # then the picture
-    _wait(lambda: v.frames_decoded == 2)
+    if after_reset:
+        v.feed(first)
+        _wait(lambda: v.frames_decoded == 1)
+        v.reset()
+    before = v.frames_decoded
+    v.feed(first[:i])   # settings alone, through the same entry point as a real dongle
+    v.feed(units[1])    # still waiting for an IDR, so ignore this predictive frame
+    v.feed(first[i:])
+    _wait(lambda: v.frames_decoded > before or v.errors)
+    assert v.frames_decoded == before + 1 and v.has_picture
     assert v.errors == 0
     v.close()
 
