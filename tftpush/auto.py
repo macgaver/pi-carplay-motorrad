@@ -793,8 +793,7 @@ class Daemon:
         await bz.set_adapter("PairableTimeout", "u", 0)
         self.gate.known = configured or self.remembered()
         await bz.register_agent(cfg["BT_AGENT"], self.gate)
-        advertise = asyncio.create_task(bt.advertise())
-        await asyncio.sleep(1)
+        advertise = await bt.start_advertising()
         log.info("Bluetooth name %r; pairing mode %s", cfg["BT_NAME"], cfg["PAIRING"])
 
         visible: bool | None = None

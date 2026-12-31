@@ -55,7 +55,25 @@ def set_phone_class(hci: str = "hci0") -> None:
         log.warning("hciconfig not found; set Class = %s in /etc/bluetooth/main.conf instead", PHONE_CLASS)
 
 
-async def advertise(channel: int = 22) -> None:
+async def start_advertising(timeout: float = 1.0) -> asyncio.Task:
+    """Wait for registration or early failure, keeping the old grace period as a ceiling."""
+    ready = asyncio.Event()
+    task = asyncio.create_task(advertise(ready=ready))
+    task.add_done_callback(lambda _: ready.set())
+    try:
+        async with asyncio.timeout(timeout):
+            await ready.wait()
+    except TimeoutError:
+        # BlueZ may still finish. The daemon supervises this same task.
+        pass
+    except asyncio.CancelledError:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+    return task
+
+
+async def advertise(channel: int = 22, *, ready: asyncio.Event | None = None) -> None:
     """Register the BMW SPP record with BlueZ over D-Bus and keep it until cancelled.
 
     We also listen on the RFCOMM channel in case the TFT connects inbound.
@@ -86,18 +104,24 @@ async def advertise(channel: int = 22) -> None:
             log.info("disconnect requested by %s", device)
 
     bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
-    path = "/tftpush/bmw"
-    bus.export(path, Profile())
-    intro = await bus.introspect("org.bluez", "/org/bluez")
-    mgr = bus.get_proxy_object("org.bluez", "/org/bluez", intro).get_interface("org.bluez.ProfileManager1")
-    await mgr.call_register_profile(path, BMW_SERVICE_UUID, {
-        "Name": Variant("s", BMW_SERVICE_NAME),
-        "Role": Variant("s", "server"),
-        "Channel": Variant("q", channel),
-        "RequireAuthentication": Variant("b", False),
-        "RequireAuthorization": Variant("b", False),
-        "ServiceRecord": Variant("s", SDP_RECORD_XML.format(channel=channel)),
-    })
+    try:
+        path = "/tftpush/bmw"
+        bus.export(path, Profile())
+        intro = await bus.introspect("org.bluez", "/org/bluez")
+        mgr = bus.get_proxy_object("org.bluez", "/org/bluez", intro).get_interface("org.bluez.ProfileManager1")
+        await mgr.call_register_profile(path, BMW_SERVICE_UUID, {
+            "Name": Variant("s", BMW_SERVICE_NAME),
+            "Role": Variant("s", "server"),
+            "Channel": Variant("q", channel),
+            "RequireAuthentication": Variant("b", False),
+            "RequireAuthorization": Variant("b", False),
+            "ServiceRecord": Variant("s", SDP_RECORD_XML.format(channel=channel)),
+        })
+    except BaseException:
+        bus.disconnect()
+        raise
+    if ready is not None:
+        ready.set()
     log.info("advertising %s (%s) on RFCOMM channel %d", BMW_SERVICE_NAME, BMW_SERVICE_UUID, channel)
     try:
         await asyncio.Future()
