@@ -12,9 +12,8 @@ The Pi has neither (no battery, no modem), so PipeWire reported battery 0 and no
 the red empty battery seen on the TFT (2026-11-19). This module stands in for both, on the
 system bus, with the iPhone's values when CarPlay reports them, else configured defaults.
 
-Where the iPhone's values come from is still open: the Carlinkit protocol as documented has no
-battery/signal message. carplay.py feeds anything that looks like it (JSON in MediaData or an
-unknown message); the dongle test on 2026-11-20 will show whether the dongle sends it at all.
+carplay.py looks for readings inside dongle JSON. When PHONE_ICONS is enabled,
+missing values may also come from estimates of visible CarPlay sidebar icons.
 """
 from __future__ import annotations
 
@@ -123,15 +122,20 @@ class PhoneStatus:
         self.default_battery = default_battery
         self.default_signal = default_signal
         self.phone = Reading()
+        self.icons = Reading()
         self._listeners: list[Callable[[], None]] = []
 
     @property
     def battery(self) -> float | None:
-        return self.phone.battery if self.phone.battery is not None else self.default_battery
+        if self.phone.battery is not None:
+            return self.phone.battery
+        return self.icons.battery if self.icons.battery is not None else self.default_battery
 
     @property
     def signal(self) -> float | None:
-        return self.phone.signal if self.phone.signal is not None else self.default_signal
+        if self.phone.signal is not None:
+            return self.phone.signal
+        return self.icons.signal if self.icons.signal is not None else self.default_signal
 
     @property
     def operator(self) -> str:
@@ -152,9 +156,16 @@ class PhoneStatus:
                      _fmt(self.phone.battery), _fmt(self.phone.signal), self.phone.operator or "?")
             self._notify()
 
+    def update_icons(self, estimates: Reading) -> None:
+        before = self.battery, self.signal
+        self.icons = estimates
+        if before != (self.battery, self.signal):
+            self._notify()
+
     def phone_gone(self) -> None:
-        if self.phone != Reading():
+        if self.phone != Reading() or self.icons != Reading():
             self.phone = Reading()
+            self.icons = Reading()
             log.info("iPhone status unknown again; bike shows the defaults")
             self._notify()
 

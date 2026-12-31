@@ -210,6 +210,7 @@ Change a line, or add it if it isn't there. The most useful ones:
 | `BT_NAME` | any name | The name the bike shows when pairing |
 | `PAIRING` | `auto`, `always`, `off` | When the box accepts a new pairing (`off` once your bike is paired) |
 | `TFT_ADDR` | Bluetooth address | Your bike's screen; empty: learnt from the first pairing |
+| `PHONE_ICONS` | `off`, `on` | Experimental, off by default. Estimate missing battery and mobile signal from visible sidebar icons every 10 seconds. Requires two matching readings. Some layouts have no battery icon or use an unsupported design. Dongle data takes priority. No images are saved. |
 | `CARPLAY_STALE` | seconds, `0` | How long without a new picture before the "CarPlay picture frozen" screen (default `60`; `0`: never) |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Updates on the home Wi-Fi (`any`: also on a phone hotspot; `off`: never) |
 

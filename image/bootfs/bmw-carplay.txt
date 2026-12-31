@@ -53,6 +53,9 @@ SMALL_NAV_VIEW=center
 # sunrise where you ride. auto needs LOCATION=latitude,longitude (two decimals is plenty).
 # The Pi knows the time only after starting on the home Wi-Fi, or with an RTC module.
 CARPLAY_NIGHT=0
+# Experimental: estimate missing phone signal and battery from visible CarPlay
+# sidebar icons. Disabled by default. No frame captures are saved.
+PHONE_ICONS=off
 LOCATION=
 # No new CarPlay picture for this many seconds (iPhone still connected): the bike shows
 # "CarPlay picture frozen" instead of an old map. 0: off.

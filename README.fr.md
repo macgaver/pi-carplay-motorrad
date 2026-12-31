@@ -216,6 +216,7 @@ boîtier. Modifiez une ligne, ou ajoutez-la si elle n'y est pas. Les plus utiles
 | `BT_NAME` | un nom | Le nom qu'affiche la moto au jumelage |
 | `PAIRING` | `auto`, `always`, `off` | Quand le boîtier accepte un nouveau jumelage (`off` une fois votre moto jumelée) |
 | `TFT_ADDR` | adresse Bluetooth | L'écran de votre moto ; vide : appris au premier jumelage |
+| `PHONE_ICONS` | `off`, `on` | Expérimental, désactivé par défaut. Estime la batterie et le signal mobile à partir des icônes visibles toutes les 10 secondes. Deux lectures identiques sont nécessaires. Certains écrans sont incompatibles ou sans icône de batterie. Les données de l’adaptateur ont priorité. Aucune image enregistrée. |
 | `CARPLAY_STALE` | secondes, `0` | Délai sans nouvelle image avant l'écran « CarPlay picture frozen » (`60` par défaut ; `0` : jamais) |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Mises à jour sur le Wi-Fi maison (`any` : aussi sur un partage de connexion ; `off` : jamais) |
 

@@ -22,7 +22,7 @@ from .carplay_input import KeyRelay
 from .cards import Card, render as render_card
 from .frames import JpegEncoder
 from .myspin import KeyInput, Screen
-from .phone_status import PhoneStatus, extract_bytes
+from .phone_status import PhoneStatus, Reading, extract_bytes
 from .video import LiveVideo
 
 log = logging.getLogger("tftpush.carplay")
@@ -81,6 +81,7 @@ class CarPlaySettings:
     keymap: str = ""
     audio: bool = False
     audio_cmd: str = ""
+    phone_icons: bool = False
     box_name: str = "BMW Pi"
     product: str = "Pi CarPlay"   # shown on the status screens
     capture_dir: Path | None = None
@@ -135,6 +136,7 @@ class CarPlaySettings:
                    jpeg_optimize=_on(cfg.get("JPEG_OPTIMIZE", "1")),
                    keymap=cfg.get("KEYMAP", ""), audio=_on(cfg.get("CARPLAY_AUDIO", "off")),
                    audio_cmd=cfg.get("CARPLAY_AUDIO_CMD", ""),
+                   phone_icons=_on(cfg.get("PHONE_ICONS", "off")),
                    box_name=cfg.get("CARPLAY_NAME", cls.box_name) or cls.box_name,
                    product=cfg.get("PRODUCT_NAME", cls.product) or cls.product,
                    capture_dir=capture_dir, capture_h264=_on(cfg.get("CAPTURE_H264", "0")),
@@ -166,6 +168,7 @@ class CarPlay:
             settings = replace(settings, night=self.night)
         self.settings = settings
         self.phone_status = phone_status
+        self._previous_icons = Reading()
         self._json_keys: set[str] = set()
         self.encoder = JpegEncoder(settings.jpeg_max_bytes, settings.jpeg_quality, settings.jpeg_optimize,
                                    target_bytes=settings.jpeg_target_bytes)
@@ -203,6 +206,8 @@ class CarPlay:
                  self.settings.width, self.settings.height, self.settings.fps, self.settings.dpi,
                  "5 GHz" if self.settings.wifi_5g else "2.4 GHz", self.settings.decoder)
         watchdogs = [asyncio.create_task(self._watch_stale())]
+        if self.settings.phone_icons and self.phone_status:
+            watchdogs.append(asyncio.create_task(self._watch_icons()))
         if self.settings.night_auto:
             watchdogs.append(asyncio.create_task(self._watch_night()))
         try:
@@ -241,6 +246,39 @@ class CarPlay:
 
     def _send_night(self) -> None:
         self.dongle.command(P.Cmd.NIGHT_ON if self.night else P.Cmd.NIGHT_OFF)
+
+    async def _watch_icons(self) -> None:
+        while True:
+            await asyncio.sleep(10)
+            try:
+                await self._sample_icons()
+            except Exception:  # A format or recognition failure must not affect video.
+                self._previous_icons = Reading()
+                self.phone_status.update_icons(Reading())
+                log.debug("Status icons unavailable", exc_info=True)
+
+    async def _sample_icons(self) -> None:
+        from .indicators import estimate
+
+        status = self.phone_status
+        if not status or self.state != "connected":
+            return
+        if status.phone.battery is not None and status.phone.signal is not None:
+            return
+        generation = self.state_version
+        with self.video._lock:
+            frame, timestamp = self.video._latest, self.video.last_frame_at
+        reading = Reading()
+        if frame is not None and self.clock() - timestamp <= 15 and not self.stale:
+            reading = await asyncio.to_thread(estimate, frame)
+        if generation != self.state_version or self.state != "connected":
+            return
+        # Two matching observations per field. Drop estimates when icons vanish.
+        previous = self._previous_icons
+        self._previous_icons = reading
+        status.update_icons(Reading(
+            battery=reading.battery if reading.battery == previous.battery else None,
+            signal=reading.signal if reading.signal == previous.signal else None))
 
     async def _watch_stale(self) -> None:
         while True:
@@ -287,6 +325,7 @@ class CarPlay:
         if state != "connected":
             self.stale = False   # the status card says what is missing instead
         if state != "connected" and self.phone_status:
+            self._previous_icons = Reading()
             self.phone_status.phone_gone()
         if state != "connected":
             self.video.reset()  # also wakes the BMW sessions so they show the status card
