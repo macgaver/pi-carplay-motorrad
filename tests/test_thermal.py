@@ -83,3 +83,54 @@ def test_watch_survives_a_failing_read():
         task.cancel()
     asyncio.run(go())
     assert len(calls) >= 2
+
+
+def test_firmware_errors_never_imply_normal_voltage(tmp_path):
+    path = tmp_path / "voltage"
+    path.write_text("-1")
+    for rc, out in [(1, "throttled=0x0"), (0, "error=0x0"), (0, "throttled=invalid")]:
+        assert read_throttled(path, run=lambda *a, **kw: subprocess.CompletedProcess(a, rc, out)) is None
+    w = ThermalWatch(temp=lambda: 40, throttled=lambda: None)
+    w.sample()
+    assert "throttling status unknown" in w.summary()
+
+
+def test_power_cache_expires_by_boot_time_and_discards_bad_data(tmp_path, monkeypatch):
+    path = tmp_path / "run" / "power"
+    monkeypatch.setattr(thermal, "POWER_SAMPLE", path)
+    monkeypatch.setattr(thermal.time, "clock_gettime", lambda clock: 120.0)
+    thermal.publish_power(0x50005)
+    assert thermal.cached_power() == 0x10001
+    thermal.publish_power(None)
+    assert not path.exists() and thermal.cached_power() is None
+    for bad in ["", "0 0", "121 0", "120 -1", "nan 0", "120 2", "120 0 trailing"]:
+        path.write_text(bad)
+        assert thermal.cached_power() is None
+    monkeypatch.setattr(thermal, "POWER_SAMPLE", path / "unwritable")
+    thermal.publish_power(0)
+    assert thermal.cached_power() is None
+
+
+def test_monitor_publishes_dips_without_blocking_event_loop(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+
+    monkeypatch.setattr(thermal, "POWER_SAMPLE", tmp_path / "power")
+    main = threading.get_ident()
+    readings = iter([1, 0])
+
+    def firmware():
+        assert threading.get_ident() != main
+        return next(readings, 0)
+
+    async def run():
+        monitor = ThermalWatch(temp=lambda: None, throttled=firmware)
+        task = asyncio.create_task(thermal.watch(monitor, every=0.01))
+        try:
+            async with asyncio.timeout(2):
+                while thermal.cached_power() != 0x10000:
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(run())

@@ -2,7 +2,7 @@
 # small "bootfs" partition that Windows, macOS and Linux can all open), then boot the Pi.
 # It is read at every boot. Lines starting with # are ignored.
 
-# --- Home Wi-Fi (optional: only for SSH and updates; the bike link does not need it) ---
+# --- Home Wi-Fi (optional: for SSH, settings and updates; the bike link does not need it) ---
 # Two-letter country code; the Wi-Fi radio stays off without one.
 WIFI_COUNTRY=@WIFI_COUNTRY@
 WIFI_SSID=@WIFI_SSID@
@@ -11,12 +11,26 @@ WIFI_PASSWORD=@WIFI_PASSWORD@
 WIFI2_SSID=
 WIFI2_PASSWORD=
 
+# --- Local settings page (optional) ---
+# Set a separate password (12-128 printable ASCII characters) to enable HTTPS on home
+# Wi-Fi. Open https://<Pi-IP>/ and sign in as pi. Leave blank to disable the page.
+WEB_PASSWORD=
+
 # --- Updates ---
 # on:  at power-up on the home Wi-Fi above, download a new release from GitHub, then ask
 #      on the TFT: Update now / Not now (default). Nothing is installed without a yes.
 # any: also on any other network, e.g. the phone hotspot (uses mobile data)
 # off: never look
 AUTO_UPDATE=on
+
+# --- Optional shutdown after a ride ---
+# off: keep reconnecting. monitor: log only. auto: request a clean shutdown.
+# After a TFT picture, wait for both Bluetooth and bike Wi-Fi to disconnect.
+# This estimates ignition-off. A radio failure while riding can also trigger it.
+# Test monitor first and measure USB power after key-off. Power-cycle to restart.
+BIKE_SHUTDOWN=off
+# Seconds after both links drop: 10, 15, 20, 25 or 30.
+BIKE_SHUTDOWN_DELAY=15
 
 # --- Bluetooth ---
 # The name the bike shows in Settings > Connections > Mobile device.
@@ -39,7 +53,9 @@ P2P_IFACE=auto
 
 # --- Picture ---
 # A PNG/JPEG copied next to this file, e.g. IMAGE=my.png. Empty: the test card.
+# The CarPlay status screens use TFT_BACKGROUND. Upload custom photos in the dashboard.
 IMAGE=
+TFT_BACKGROUND=sunset
 
 # --- CarPlay ---
 # Size of CarPlay in the small square nav box:
@@ -57,6 +73,22 @@ LOCATION=
 # No new CarPlay picture for this many seconds (iPhone still connected): the bike shows
 # "CarPlay picture frozen" instead of an old map. 0: off.
 CARPLAY_STALE=60
+
+# --- Handlebar controls (no dashboard required) ---
+# Edit the ONE active KEYMAP line below. Leave it empty for the defaults.
+# The dashboard groups WHEEL+ with UP and WHEEL- with DOWN for scrolling.
+# Push LEFT to go back or RIGHT to select. Hold LEFT for Home.
+# Reverse only rotation events
+# KEYMAP=WHEEL+=left,WHEEL-=right
+# Reverse Up/Down instead if the bike keeps wheel rotation for volume
+# KEYMAP=UP=left,DOWN=right
+# Reverse both pairs and hold Right for Siri
+# KEYMAP=WHEEL+=left,WHEEL-=right,UP=left,DOWN=right,RIGHT_LONG=siri
+# Buttons are UP, DOWN, LEFT, RIGHT, OK and BACK. Add _LONG for a hold.
+# A custom hold delays the tap until release. Hold for 0.8 s or a TFT long press.
+# Actions include left (previous item), right (next item), select, back, home,
+# up, down, siri, play, pause, playpause, prev, next, accept, reject and none.
+KEYMAP=
 
 # --- Clock ---
 # auto: a DS3231 battery clock module on the I2C pins (3.3V, SDA, SCL, GND: header pins

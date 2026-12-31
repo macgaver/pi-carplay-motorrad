@@ -208,6 +208,7 @@ install() {
 
     # tftpush off (the TFT link goes with it), so the hook can use the home Wi-Fi
     systemctl stop tftpush.service || true
+    systemctl stop tftpush-web.service 2>/dev/null || true
     release_radio
     if ! install_new "$new" "$cur" "$ver"; then
         say "install of $ver failed: rolling back"; rollback "$ver"; return 1
@@ -219,6 +220,7 @@ install() {
     if systemctl is-active --quiet tftpush.service \
         && [ "$(systemctl show -p NRestarts --value tftpush.service 2>/dev/null || echo 0)" = "$restarts" ]; then
         rm -rf "$new" "$READY" "$STATE/failed"
+        systemctl start --no-block tftpush-web.service || true
         say "updated to $ver"
         return 0
     fi
@@ -258,6 +260,9 @@ rollback() {  # $1 the version that failed
     while IFS= read -r f; do [ -n "$f" ] && rm -f "$ROOT/$f"; done < "$bak/added"
     systemctl daemon-reload || true
     systemctl start tftpush.service || true
+    if [ -f "$ROOT/etc/systemd/system/tftpush-web.service" ]; then
+        systemctl start --no-block tftpush-web.service || true
+    fi
     echo "$1" > "$STATE/failed"
     rm -rf "$STATE/new" "$READY"
     say "rolled back to $(current)"

@@ -16,10 +16,10 @@ VERSION=$(tr -d '[:space:]' < "$REPO/VERSION")
 
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/app"
-cp -r "$REPO/tftpush" "$STAGE/app/tftpush"
+cp -r --preserve=mode "$REPO/tftpush" "$STAGE/app/tftpush"
 find "$STAGE/app" -name __pycache__ -prune -exec rm -rf {} +
 find "$STAGE/app" -name '*.pyc' -delete
-cp -r "$REPO/image/rootfs" "$STAGE/rootfs"
+cp -r --preserve=mode "$REPO/image/rootfs" "$STAGE/rootfs"
 install -m 755 "$REPO/image/update-hook.sh" "$STAGE/update-hook.sh"
 echo "$VERSION" > "$STAGE/VERSION"
 REV=$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo unknown)

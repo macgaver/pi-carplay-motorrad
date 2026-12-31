@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10081d">
+  <title>Pi CarPlay · Device settings</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Pi CarPlay">
+  <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="stylesheet" href="/web.css">
+  <script defer src="/web.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1><img src="/logo.png" alt="Pi CarPlay"></h1>
+    <a class="status" href="https://github.com/macgaver/pi-carplay-motorrad/releases"
+       target="_blank" rel="noopener noreferrer" title="View releases on GitHub">
+      <svg viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 20h.01"/></svg>
+      <span class="network">Home Wi-Fi</span> <span id="version"></span>
+      <svg class="external" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+      <span class="sr-only">View releases on GitHub in a new tab</span>
+    </a>
+  </div>
+</header>
+<main class="wrap">
+  <form>
+    <h2><svg viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
+      Device settings</h2>
+    <fieldset disabled>
+      <p id="reboot-required" role="status" hidden>Reboot required to apply saved settings</p>
+      <div role="tablist" aria-label="Device settings">
+        <button type="button" id="tab-carplay" role="tab" aria-controls="carplay" aria-selected="true" tabindex="0"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3M6 8h4m-4 4h2m7-4 3 3-3 3"/></svg>CarPlay</button>
+        <button type="button" id="tab-bluetooth" role="tab" aria-controls="bluetooth" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 6 13 12-6 4V2l6 4L5 18"/></svg>Bluetooth</button>
+        <button type="button" id="tab-system" role="tab" aria-controls="system" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>System</button>
+        <button type="button" id="tab-display" role="tab" aria-controls="display" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 3 3 4-5 6 6"/></svg>Display</button>
+        <button type="button" id="tab-controls" role="tab" aria-controls="controls" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M3 12h6m6 0h6m-9 3v6"/></svg>Controls</button>
+      </div>
+      <div role="tabpanel" id="carplay" aria-labelledby="tab-carplay">
+        <div class="grid">
+          <label>Small map zoom
+            <select name="ZOOM"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select>
+          </label>
+          <label>Map position
+            <select name="SMALL_NAV_VIEW"><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select>
+          </label>
+          <label>Appearance
+            <select name="CARPLAY_NIGHT"><option value="0">Light</option><option value="1">Dark</option><option value="auto">Automatic</option></select>
+          </label>
+          <label>CarPlay audio
+            <select name="CARPLAY_AUDIO"><option value="on">On</option><option value="off">Off</option></select>
+          </label>
+          <div class="both" id="phone-icons" hidden>
+            <label>Phone battery and signal estimates
+              <select name="PHONE_ICONS" disabled aria-describedby="phone-icons-note"><option value="off">Off</option><option value="on">From CarPlay icons · Experimental</option></select>
+            </label>
+            <p class="caption" id="phone-icons-note">When enabled, the Pi uses CarPlay icons only for readings the dongle doesn’t supply.</p>
+          </div>
+          <label id="location" hidden>Latitude, longitude for sunrise and sunset
+            <input name="LOCATION" autocapitalize="off" spellcheck="false" placeholder="51.51, -0.13" maxlength="48">
+          </label>
+        </div>
+      </div>
+      <div role="tabpanel" id="bluetooth" aria-labelledby="tab-bluetooth" hidden>
+        <div class="grid">
+          <label class="both">Device name<input name="BT_NAME" required maxlength="40"></label>
+          <div class="both">
+            <label>Pin a paired TFT
+              <select name="TFT_PIN" aria-describedby="pin-note"><option value="">No pin</option></select>
+            </label>
+            <p id="pin-note" role="status"></p>
+          </div>
+          <label>Pairing mode
+            <select name="PAIRING"><option value="auto">Automatic</option><option value="always">Always visible</option><option value="off">Off</option></select>
+          </label>
+          <label>Pairing window (s)<input name="PAIRING_WINDOW" type="number" inputmode="numeric" min="0" max="99999" required></label>
+        </div>
+      </div>
+      <div role="tabpanel" id="system" aria-labelledby="tab-system" hidden>
+        <div class="grid">
+          <label>Check for updates
+            <select name="AUTO_UPDATE"><option value="on">Home Wi-Fi &amp; Ethernet</option><option value="any">Any network</option><option value="off">Never</option></select>
+          </label>
+          <label>Battery clock
+            <select name="RTC"><option value="auto">Auto-detect</option><option value="off">Off</option></select>
+          </label>
+          <label class="both">Frozen picture warning (s)<input name="CARPLAY_STALE" type="number" inputmode="numeric" min="0" max="99999" required></label>
+        </div>
+        <h3>After a ride</h3>
+        <div class="grid" id="bike-shutdown">
+          <label>When both bike links drop
+            <select name="BIKE_SHUTDOWN" aria-describedby="shutdown-note">
+              <option value="off">Off</option>
+              <option value="monitor">Monitor only</option>
+              <option value="auto">Shut down Pi</option>
+            </select>
+          </label>
+          <label id="shutdown-delay">Wait before shutdown
+            <select name="BIKE_SHUTDOWN_DELAY">
+              <option value="10">10 seconds</option><option value="15">15 seconds</option>
+              <option value="20">20 seconds</option><option value="25">25 seconds</option>
+              <option value="30">30 seconds</option>
+            </select>
+          </label>
+          <p class="both caption" id="shutdown-note" role="status"></p>
+        </div>
+        <details id="install">
+          <summary><img src="/icon-192.png" width="36" height="36" alt="">Add to Home Screen</summary>
+          <button type="button" id="install-app" hidden>Install Pi CarPlay</button>
+          <p><strong>iPhone</strong> · In Safari, tap Share → Add to Home Screen. Turn on Open as Web App if shown, then tap Add.</p>
+          <p><strong>Android</strong> · In Chrome, open the ⋮ menu and choose Install app or Add to Home screen.</p>
+          <p>Use on home Wi-Fi. Your browser may offer only a shortcut with the Pi’s own certificate. Reserve the Pi’s IP address in your router to keep the link working.</p>
+        </details>
+        <h3>Settings backup</h3>
+        <div class="transfer">
+          <button type="button" id="export-settings">Export settings</button>
+          <button type="button" id="import-settings">Import settings</button>
+          <input type="file" id="settings-file" accept=".json,application/json" hidden>
+        </div>
+        <p class="caption" id="transfer-note" role="status">Back up saved CarPlay, display, clock, update and control settings. Wi-Fi, passwords, Bluetooth, location and photos stay on the Pi.</p>
+        <button type="button" id="shutdown" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg>
+          Shut down Pi
+        </button>
+        <p class="caption">For removing power or changing the SD card. Power must be cycled to start again.</p>
+      </div>
+      <div role="tabpanel" id="display" aria-labelledby="tab-display" hidden>
+        <h3>TFT background</h3>
+        <div class="grid">
+          <label class="both">Status screen
+            <select name="TFT_BACKGROUND">
+              <option value="sunset">Neon sunset · Original</option>
+              <option value="alpine">Alpine dawn</option>
+              <option value="aurora">Northern lights</option>
+              <option value="midnight">Midnight</option>
+              <option value="custom" disabled>My photo</option>
+            </select>
+          </label>
+          <div class="both" id="art">
+            <img id="art-preview" alt="Wide TFT background preview" hidden>
+            <canvas id="photo-preview" width="768" height="186" hidden></canvas>
+          </div>
+          <label class="both">Upload a photo
+            <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
+          </label>
+          <p class="both caption" id="photo-note" role="status">Use a landscape JPEG, PNG or WebP. Saving replaces the previous photo. Only the status screens change. Live CarPlay stays untouched.</p>
+        </div>
+      </div>
+      <div role="tabpanel" id="controls" aria-labelledby="tab-controls" hidden>
+        <div class="wheel">
+          <svg viewBox="0 0 118 92" role="img" aria-label="Roll the wheel up or down. Push it left or right.">
+            <rect x="9" y="34" width="100" height="24" rx="8" fill="#160d26" stroke="#705584"/>
+            <path d="M16 39v14m6-14v14m6-14v14m62-14v14m6-14v14m6-14v14" stroke="#705584"/>
+            <rect x="40" y="18" width="38" height="56" rx="11" fill="#32214b" stroke="#c0b2d0"/>
+            <path d="M48 26h22m-23 8h24m-24 8h24m-24 8h24m-24 8h24m-23 8h22" stroke="#9176bb" stroke-width="3"/>
+            <path d="M49 12l10-9 10 9M49 80l10 9 10-9" stroke="var(--cyan)" stroke-width="4"/>
+            <path d="M32 46H5l8-8M5 46l8 8m73-8h27l-8-8m8 8-8 8" stroke="var(--pink)" stroke-width="4"/>
+          </svg>
+          <div>
+            <h3>Wonder Wheel</h3>
+            <label><input type="checkbox" id="reverse-wheel">Reverse scrolling</label>
+          </div>
+        </div>
+        <div id="bindings"></div>
+        <p class="caption" id="mapping-note" hidden>Separate or custom commands are set in the boot file. Changing a roll replaces both input types for that direction.</p>
+        <p class="caption">Push and release for a short press. Hold for 0.8 seconds or until the TFT signals a long press. Assigning a hold delays the push action until release.</p>
+        <button type="button" id="reset-controls">Reset Wonder Wheel</button>
+      </div>
+      <div class="actions">
+        <button type="submit" disabled>Save changes</button>
+        <button id="sync-time" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+          Sync time
+        </button>
+        <button id="reboot" type="button" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg>
+          Reboot Pi
+        </button>
+        <span id="notice" role="status">Settings apply on the next boot.</span>
+      </div>
+    </fieldset>
+  </form>
+  <section aria-labelledby="health-title">
+    <h2 id="health-title"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>Device health
+      <button id="refresh-health" type="button" aria-label="Refresh device health" title="Refresh device health"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+    </h2>
+    <p class="caption" id="health-note" role="status">Checking the Pi…</p>
+    <dl id="health"></dl>
+    <div class="report">
+      <button id="download" type="button" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Download report</button>
+      <span id="restarts"></span>
+    </div>
+  </section>
+  <section aria-labelledby="rides-title">
+    <details id="rides">
+      <summary><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-7l-3 3m0-5v5h5m4-1v5l3 2"/></svg><span id="rides-title">Ride history</span></summary>
+      <p class="caption" id="ride-note" role="status"></p>
+      <div class="ride-actions">
+        <select id="ride-picker" aria-label="Choose a ride" disabled></select>
+        <button id="refresh-rides" type="button">Refresh</button>
+        <button id="export-ride" type="button" disabled>Download ride</button>
+      </div>
+      <div id="ride-detail"></div>
+    </details>
+  </section>
+  <section aria-labelledby="errors-title">
+    <h2 id="errors-title"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3zm0 6v5m0 3v.2"/></svg>Recent errors
+      <button id="refresh" type="button" aria-label="Refresh errors" title="Refresh errors"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+    </h2>
+    <p class="caption">Latest warnings and errors, including previous rides</p>
+    <div id="events" aria-live="polite">Checking logs…</div>
+  </section>
+</main>
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <h2 id="import-title">Review settings</h2>
+  <p>Only these changes will be added to the form. Choose Save changes to write them to the Pi.</p>
+  <dl id="import-summary"></dl>
+  <div class="actions">
+    <button type="button" id="cancel-import" autofocus>Cancel</button>
+    <button type="button" id="confirm-import">Apply to form</button>
+  </div>
+</dialog>
+<dialog id="reboot-dialog" aria-labelledby="reboot-title" aria-describedby="reboot-info">
+  <h2 id="reboot-title">Reboot the Pi?</h2>
+  <p id="reboot-info">Only reboot while parked and disconnected from the bike. CarPlay and this page will go offline briefly.</p>
+  <div class="actions">
+    <button type="button" id="cancel" autofocus>Cancel</button>
+    <button type="button" id="confirm">Reboot now</button>
+  </div>
+</dialog>
+<dialog id="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-info">
+  <h2 id="shutdown-title">Shut down the Pi?</h2>
+  <p id="shutdown-info">Only shut down while parked and disconnected from the bike. Wait for shutdown to finish before removing power. This page going offline does not confirm shutdown.</p>
+  <div class="actions">
+    <button type="button" id="cancel-shutdown" autofocus>Cancel</button>
+    <button type="button" id="confirm-shutdown">Shut down</button>
+  </div>
+</dialog>
+<dialog id="clock-dialog" aria-labelledby="clock-title" aria-describedby="clock-info">
+  <h2 id="clock-title">Sync time from this browser?</h2>
+  <p id="clock-info">Check your browser clock before syncing. Both times are shown in <span id="zone"></span>.</p>
+  <dl>
+    <dt>Pi</dt><dd id="pi-time">Checking…</dd>
+    <dt>Browser</dt><dd id="browser-time"></dd>
+  </dl>
+  <p>This sets the Pi’s clock immediately. Automatic time and time zone settings stay unchanged.</p>
+  <div class="actions">
+    <button type="button" id="cancel-time" autofocus>Cancel</button>
+    <button type="button" id="confirm-time" disabled>Sync now</button>
+  </div>
+</dialog>
+</body>
+</html>

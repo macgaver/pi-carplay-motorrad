@@ -1,0 +1,35 @@
+[Unit]
+Description=Pi CarPlay settings on home Wi-Fi
+After=NetworkManager.service tftpush-bootconf.service
+RequiresMountsFor=/boot/firmware
+ConditionPathExists=/boot/firmware/bmw-carplay.txt
+
+[Service]
+Environment=PYTHONPATH=/opt/tftpush
+Environment=LC_ALL=C
+ExecStart=/usr/bin/python3 -m tftpush.web
+StateDirectory=tftpush-web
+StateDirectoryMode=0700
+# Keep the empty reboot reminder through Wi-Fi disconnects, until power-off.
+RuntimeDirectory=tftpush-web
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+Restart=on-failure
+RestartSec=10
+Nice=15
+CPUWeight=10
+IOWeight=10
+TasksMax=24
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/boot/firmware
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK

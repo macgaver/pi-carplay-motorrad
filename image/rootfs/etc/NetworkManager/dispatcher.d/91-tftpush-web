@@ -1,0 +1,7 @@
+#!/bin/sh
+# NetworkManager also calls this after a lease change and when returning from the bike.
+[ "$CONNECTION_ID" = bmw-carplay-wifi ] || exit 0
+case "$2" in
+    up|dhcp4-change) exec systemctl restart --no-block tftpush-web.service ;;
+    down) exec systemctl stop --no-block tftpush-web.service ;;
+esac

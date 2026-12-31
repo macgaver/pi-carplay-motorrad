@@ -1,15 +1,9 @@
 """BMW handlebar keys -> Carlinkit commands, so the rider drives CarPlay like a car's knob.
 
-The TFT sends each key as PRESS and RELEASE (sometimes CLICK or LONG_PRESS instead). CarPlay's
-knob model: turn (left/right), push (select down/up), back, home, and four-way nudges
-(up/down/left/right). Which Carlinkit codes CarPlay treats as knob turns vs. nudges is not
-confirmed yet (docs/phase2-plan.md, step P7), so the map is configurable:
-
-    KEYMAP=WHEEL+=right,WHEEL-=left,UP=left,DOWN=right,LEFT=back,RIGHT=select,BACK=back,BACK_LONG=home
-
-"select" is a real push (press -> select down, release -> select up); a key mapped to "back"
-goes home when held. On the bike (2026-11-20) the TFT keeps the wheel for its own volume and
-sends only UP/DOWN/LEFT/RIGHT, hence RIGHT = click, LEFT = back, UP/DOWN = previous/next item.
+Wheel events and UP/DOWN are separate. Some TFTs keep the wheel for volume.
+Reverse both pairs with KEYMAP=WHEEL+=left,WHEEL-=right,UP=left,DOWN=right.
+An explicit button hold (e.g. RIGHT_LONG=siri) delays its tap until release.
+Unmodified Select bindings still send a real press/release pair.
 """
 from __future__ import annotations
 
@@ -49,40 +43,49 @@ _CMD_NAMES = {
 }
 
 
-def parse_keymap(text: str) -> dict[str, int | None]:
-    """DEFAULT_MAP overridden by 'KEY=command,KEY=command'. A command is a name above or a
-    raw number. Bad entries are logged and skipped."""
-    names = dict(DEFAULT_MAP)
-    for part in (text or "").split(","):
-        if "=" not in part:
-            continue
-        k, v = (s.strip() for s in part.split("=", 1))
-        names[k.upper()] = v
-    def resolve(v: str) -> int | None:
-        v = v.lower()
-        if v in _CMD_NAMES:
-            return _CMD_NAMES[v]
-        if v.isdigit():
-            return int(v)
-        raise ValueError(v)
+BUTTONS = ("UP", "DOWN", "LEFT", "RIGHT", "OK", "BACK")
+BINDINGS = ("WHEEL+", "WHEEL-", *BUTTONS, *(name + "_LONG" for name in BUTTONS))
+# Raw dongle codes and half of a Select gesture remain file-only.
+ACTIONS = tuple(name for name in _CMD_NAMES if name not in ("select_down", "select_up"))
 
-    out: dict[str, int | None] = {}
-    for k, v in names.items():
-        try:
-            out[k] = resolve(v)
-        except ValueError:
-            fallback = DEFAULT_MAP.get(k)
-            log.warning("KEYMAP: unknown command %r for %s; keeping %s", v, k, fallback or "nothing")
-            if fallback:
-                out[k] = resolve(fallback)
-    return out
+
+def overrides(text: str) -> dict[str, str]:
+    result = {}
+    for part in (text or "").split(","):
+        key, sep, value = part.partition("=")
+        if sep:
+            result[key.strip().upper()] = value.strip().lower()
+    return result
+
+
+_DEFAULT_CODES = {key: _CMD_NAMES[value] for key, value in DEFAULT_MAP.items()}
+
+
+def _custom_codes(text: str) -> dict[str, int | None]:
+    result = {}
+    for key, value in overrides(text).items():
+        if value in _CMD_NAMES:
+            result[key] = _CMD_NAMES[value]
+        elif value.isdecimal() and len(value) <= 10 and int(value) <= 0xFFFFFFFF:
+            result[key] = int(value)
+        else:
+            log.warning("KEYMAP: unknown command %r for %s; keeping %s",
+                        value, key, DEFAULT_MAP.get(key, "nothing"))
+    return result
+
+
+def parse_keymap(text: str) -> dict[str, int | None]:
+    """Override defaults with named commands or raw numbers. Ignore bad entries."""
+    return _DEFAULT_CODES | _custom_codes(text)
 
 
 class KeyRelay:
     def __init__(self, send: Callable[[int], object], keymap: str = "", long_press: float = 0.8,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._send = send
-        self.map = parse_keymap(keymap)
+        custom = _custom_codes(keymap)
+        self.map = _DEFAULT_CODES | custom
+        self._holds = {key for key in BUTTONS if key + "_LONG" in custom}
         self.long_press = long_press
         self._clock = clock
         self._pressed: dict[str, float] = {}
@@ -90,16 +93,20 @@ class KeyRelay:
 
     def _emit(self, name: str | None, out: list[int]) -> None:
         cmd = self.map.get(name) if name else None
-        if cmd is not None:
-            self._send(cmd)
-            out.append(cmd)
+        if cmd is None:
+            return
+        # A click or long-press mapping needs a complete tap. SELECT is not a wire code.
+        codes = (Cmd.SELECT_DOWN, Cmd.SELECT_UP) if cmd == SELECT else (cmd,)
+        for code in codes:
+            self._send(code)
+            out.append(code)
 
     def release_all(self) -> list[int]:
         """The bike session ended between a PRESS and its RELEASE: let go of a held select
         (else CarPlay sees the knob pushed down for good) and forget every held key."""
         out: list[int] = []
         for name in list(self._pressed):
-            if self.map.get(name) == SELECT:
+            if self.map.get(name) == SELECT and name not in self._holds:
                 self._send(Cmd.SELECT_UP)
                 out.append(Cmd.SELECT_UP)
         self._pressed.clear()
@@ -115,7 +122,7 @@ class KeyRelay:
             return out
         now = self._clock()
         role = self.map.get(name)
-        if role == SELECT:
+        if role == SELECT and name not in self._holds:
             # Select is a real press/release pair so CarPlay can see a long push too.
             if action == KeyAction.PRESS:
                 self._pressed[name] = now
@@ -123,41 +130,48 @@ class KeyRelay:
                 self._send(Cmd.SELECT_DOWN)
                 out.append(Cmd.SELECT_DOWN)
             elif action in (KeyAction.RELEASE, KeyAction.ABORT):
+                self._long_done.discard(name)
                 if self._pressed.pop(name, None) is not None:
                     self._send(Cmd.SELECT_UP)
                     out.append(Cmd.SELECT_UP)
             elif action == KeyAction.CLICK:
-                self._send(Cmd.SELECT_DOWN)
-                self._send(Cmd.SELECT_UP)
-                out += [Cmd.SELECT_DOWN, Cmd.SELECT_UP]
+                self._emit(name, out)
             elif action == KeyAction.LONG_PRESS and name not in self._long_done:
                 self._long_done.add(name)
-                if self._pressed.pop(name, None) is not None:
+                held = self._pressed.pop(name, None) is not None
+                if held:
                     self._send(Cmd.SELECT_UP)
                     out.append(Cmd.SELECT_UP)
-                if name == "OK":
+                # A preceding PRESS already started a Select gesture.
+                if name == "OK" and not (held and self.map.get("OK_LONG") == SELECT):
                     self._emit("OK_LONG", out)
             return out
-        if role == Cmd.BACK:
-            # Short press: back. Held past long_press (or a LONG_PRESS event): home.
+        if role == Cmd.BACK or name in self._holds:
+            # Defer a tap only where we must distinguish it from a hold. Back
+            # retains its shared BACK_LONG fallback unless overridden per key.
+            hold = name + "_LONG" if name in self._holds else "BACK_LONG"
             if action == KeyAction.PRESS:
                 self._pressed[name] = now
                 self._long_done.discard(name)
             elif action == KeyAction.LONG_PRESS and name not in self._long_done:
                 self._long_done.add(name)
-                self._emit("BACK_LONG", out)
+                self._emit(hold, out)
             elif action == KeyAction.RELEASE:
                 started = self._pressed.pop(name, None)
                 if name in self._long_done:
                     self._long_done.discard(name)
-                elif started is not None and now - started >= self.long_press:
-                    self._emit("BACK_LONG", out)
-                else:
-                    self._emit("BACK", out)
+                elif started is not None:
+                    self._emit(hold if now - started >= self.long_press else name, out)
+                elif name not in self._holds:
+                    self._emit(name, out)
             elif action == KeyAction.CLICK:
-                self._emit("BACK", out)
+                self._pressed.pop(name, None)
+                if name not in self._long_done:
+                    self._emit(name, out)
+                self._long_done.discard(name)
             elif action == KeyAction.ABORT:
                 self._pressed.pop(name, None)
+                self._long_done.discard(name)
             return out
         # Wheel and arrows: act on the press (or a click), not again on the release.
         if action in (KeyAction.PRESS, KeyAction.CLICK, KeyAction.LONG_PRESS):

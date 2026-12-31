@@ -22,7 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import bt, thermal, wifi
+from . import bike_shutdown, bt, thermal, wifi
 
 log = logging.getLogger("tftpush.auto")
 
@@ -30,6 +30,8 @@ AGENT_PATH = "/tftpush/agent"
 ADDR_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 DEFAULTS = {
     "BT_NAME": "Pi CarPlay",
+    "BIKE_SHUTDOWN": "off",  # off, monitor (log only), auto (power off after loss of both links)
+    "BIKE_SHUTDOWN_DELAY": "15",
     "TFT_ADDR": "",          # empty: learnt from the first pairing
     "PAIRING": "auto",       # auto: visible while no TFT session is up; always; off
     "PAIRING_WINDOW": "180",  # once a bike is known, only it may pair, except during this many
@@ -449,6 +451,7 @@ class Daemon:
         self.in_session = False
         self.tft: str | None = None
         self._session: asyncio.Task | None = None
+        self._shutdown_watch: asyncio.Task | None = None
         self._iface: wifi.WifiIface | None = None
         self._bz: Bluez | None = None
         self.carplay = None  # carplay.CarPlay, when enabled
@@ -532,6 +535,7 @@ class Daemon:
         self._reached.add(name)
         self.in_session = name != "connecting"
         if self.in_session:
+            self._cancel_shutdown()
             self.gate.close_window()
         self._streaming = name == "streaming"
         self._show_led()
@@ -667,6 +671,27 @@ class Daemon:
 
     # -- loops --------------------------------------------------------------------
 
+    def _cancel_shutdown(self) -> None:
+        if self._shutdown_watch is not None:
+            self._shutdown_watch.cancel()
+            self._shutdown_watch = None
+
+    def _display_ended(self, tft: str, interface: str) -> None:
+        mode, delay = bike_shutdown.policy(self.cfg)
+        if mode == "off" or not self._bz or self.tft != tft:
+            return
+        self._cancel_shutdown()
+        bz, owner = self._bz, self._bluez_owner
+
+        async def check():
+            return await bike_shutdown.disconnected(bz, owner, tft, interface)
+
+        def still_enabled():
+            return (self.tft == tft and not self.in_session and not self._bt_bad
+                    and bike_shutdown.policy(load_config(self.config_path)) == (mode, delay))
+
+        self._shutdown_watch = asyncio.create_task(bike_shutdown.watch(mode, delay, check, still_enabled))
+
     async def _session_loop(self, tft: str) -> None:
         from .cli import run_once
 
@@ -682,6 +707,7 @@ class Daemon:
                                advertise=False, set_class=False,
                                wifi_prepare=self._wifi_prepare, wifi_release=self._wifi_release,
                                on_stage=self._stage, give_up_after=10 * 60,
+                               on_display_end=lambda iface: self._display_ended(tft, iface),
                                source_factory=cp.source if cp else None,
                                on_key=cp.on_key if cp else None,
                                on_streaming=cp.bmw_streaming if cp else None)
@@ -703,6 +729,8 @@ class Daemon:
     async def _treat_link(self, tft: str) -> None:
         action = self.doctor.session_over("credentials" in self._reached,
                                           bool(self._reached & {"wifi", "streaming"}))
+        if action in ("reset", "restart"):
+            self._cancel_shutdown()
         if action == "reset" and self._bz:
             log.warning("the TFT takes the Bluetooth link but ignores us (%d tries); dropping the "
                         "link and restarting the Bluetooth radio", self.doctor.ignored)
@@ -810,6 +838,7 @@ class Daemon:
                 tft = pick_tft([(a, n) for _, a, n, _ in paired], configured, self.remembered())
                 if tft and tft != self.tft:
                     log.info("TFT is %s", tft)
+                    self._cancel_shutdown()
                     self.tft = tft
                     if tft != self.remembered():
                         self.addr_file.write_text(tft + "\n")

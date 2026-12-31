@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import daynight
+from . import backgrounds, daynight
 from .capture import Capture
 from .carlinkit import protocol as P
 from .carlinkit.dongle import Dongle, Transport, UsbTransport
@@ -95,6 +95,7 @@ class CarPlaySettings:
     # CARPLAY_NIGHT=auto: dark after sunset at `location` (lat, lon), light after sunrise
     night_auto: bool = False
     location: tuple[float, float] | None = None
+    background: str | bytes = "sunset"
 
     @classmethod
     def from_config(cls, cfg: dict[str, str], capture_dir: Path | None = None) -> "CarPlaySettings":
@@ -129,6 +130,7 @@ class CarPlaySettings:
                    wifi_5g=cfg.get("CARPLAY_WIFI", "5ghz").lower() != "24ghz",
                    night=_on(night_text) if night_text != "auto" else False,
                    night_auto=night_auto, location=location,
+                   background=backgrounds.selected(cfg.get("TFT_BACKGROUND", "sunset")),
                    decoder=(cfg.get("CARPLAY_DECODER", "sw") or "sw").lower(),
                    jpeg_sharp_still=_on(cfg.get("JPEG_SHARP_STILL", "1")),
                    jpeg_quality=num("JPEG_QUALITY", cls.jpeg_quality),
@@ -434,7 +436,7 @@ class CarPlay:
         screen = self.screen()
         key = (w, h, screen)
         if key not in self._cards:
-            self._cards[key] = self._card_encoder.encode(render_card(screen, w, h), (w, h))
+            self._cards[key] = self._card_encoder.encode(render_card(screen, w, h, self.settings.background), (w, h))
         return self._cards[key]
 
 

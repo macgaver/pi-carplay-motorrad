@@ -80,6 +80,112 @@ sort (il vous le demande d'abord, sur l'écran de la moto). La moto, elle, n'en 
    `WIFI_COUNTRY` est le code à deux lettres de votre pays : `CA`, `FR`, `BE`, `CH`, `US`, …
 4. Éjectez la carte.
 
+### Page de réglages facultative sur le Wi-Fi de la maison
+
+![Tableau de bord Pi CarPlay avec les réglages de la carte, du son, du Bluetooth et du système et les erreurs récentes](docs/home-dashboard.png)
+
+*Les mesures et les messages de cette capture d’écran sont des exemples.*
+
+Avant d’éjecter la carte, renseignez `WEB_PASSWORD=` dans `bmw-carplay.txt`. Ajoutez cette
+ligne si nécessaire. Choisissez un mot de passe unique de 12 à 128 caractères ASCII
+imprimables, différent de ceux du Wi-Fi et du Pi. Laissez la valeur vide pour désactiver
+la page. Toute personne ayant la carte peut lire ce fichier.
+
+Après le démarrage à la maison, cherchez l’adresse IPv4 du Pi dans votre routeur.
+Sur le même réseau, ouvrez `https://<IP-du-Pi>/` avec le nom **pi** et le mot de passe
+de la page. Le Pi crée son propre certificat. Avant de saisir le mot de passe, comparez
+son empreinte SHA-256 à celle de `sudo tftpush-status` via une connexion SSH de confiance.
+La page est accessible uniquement sur le premier profil Wi-Fi. Elle se ferme quand la
+moto prend le contrôle de cette interface et revient à la reconnexion au Wi-Fi de la maison.
+
+Réglez la carte, l’apparence, le son, le Bluetooth, les mises à jour, l’horloge et l’alerte
+d’image figée. **Save changes** enregistre les réglages sans interrompre la session en cours.
+À l’arrêt, déconnectez la moto et choisissez **Reboot Pi**, puis **Reboot now** pour appliquer
+les réglages. La page bloque le redémarrage si elle détecte une liaison avec la moto, un
+appareil Bluetooth connecté ou une mise à jour en cours. Rechargez la page au retour du
+Wi-Fi.
+
+**Reboot required** reste visible après l’enregistrement, même en cas de
+reconnexion au Wi-Fi. Ce rappel en mémoire vive disparaît au prochain démarrage.
+
+**System → Export settings** télécharge un fichier JSON avec les réglages CarPlay,
+le fond prédéfini, les préférences d’horloge et de mise à jour, le délai d’alerte
+et les actions de la molette. Les mots de passe, le Wi-Fi, le Bluetooth, la position,
+les photos et les codes bruts restent sur le Pi. Avec **Import settings**, vérifiez
+les différences puis choisissez **Apply to form**. Indiquez votre position si le mode
+automatique le demande. Choisissez **Save changes** ou rechargez la page pour annuler.
+
+#### Arrêt facultatif après le trajet
+
+Dans **System → After a ride** ou dans `bmw-carplay.txt`, choisissez d’abord
+`BIKE_SHUTDOWN=monitor` et `BIKE_SHUTDOWN_DELAY=15`. Enregistrez et redémarrez.
+Le mode `off` (par défaut) désactive cette fonction. Le mode `monitor` indique dans
+**Ride history** quand le Pi se serait arrêté. Le mode `auto` demande un arrêt
+normal. Coupez puis rétablissez l’alimentation pour redémarrer. Les sauvegardes
+du tableau de bord excluent ces deux options.
+
+Après une session ayant envoyé une image, les deux liaisons avec le TFT
+(Bluetooth et Wi-Fi) doivent être coupées dans les 10 secondes suivant la fin
+du nettoyage de la session. Le délai commence alors (10, 15, 20, 25 ou 30 secondes).
+Une reconnexion, un contrôle impossible ou une mise à jour en cours annule l’arrêt.
+
+**Une perte de liaison peut déclencher l’arrêt même en roulant.** Faites les essais
+à l’arrêt. Vérifiez que la prise USB reste alimentée assez longtemps après la
+coupure du contact pour la détection, le délai et l’arrêt complet du Pi.
+
+#### Horloge et diagnostic
+
+Si l’heure du Pi est incorrecte, à l’arrêt et une fois la moto déconnectée, choisissez
+**Sync time**. Comparez les deux horloges dans le fuseau horaire du navigateur. Vérifiez
+la date et l’heure du téléphone ou de l’ordinateur avant de choisir **Sync now**. Le Pi
+prend l’heure du navigateur au moment de la confirmation, sans redémarrage. Son fuseau
+horaire, la synchronisation réseau et les règles d’écriture de l’horloge à pile restent
+inchangés.
+
+**Device health** affiche l’état du service et ses redémarrages, le Bluetooth, la détection
+USB du Carlinkit, l’iPhone, l’écran TFT, la synchronisation de l’heure, la température
+du processeur, les alertes de tension, la durée de fonctionnement et la version installée.
+Les deux lignes SD indiquent l’espace libre et la capacité des partitions système et
+de démarrage. La page signale le manque d’espace, le montage en lecture seule et les
+alertes du noyau détectées depuis le démarrage.
+
+**Power supply** indique **Low voltage** en cas d’alerte active récente et **Low earlier**
+si une baisse de tension a été détectée depuis le démarrage. Le Pi signale les alertes sans
+donner de valeur en volts. Le micrologiciel est interrogé toutes les 30 secondes. Le
+journal du noyau permet aussi de repérer les baisses de tension brèves.
+Pour l’iPhone et le TFT, le tableau affiche le dernier état signalé depuis le démarrage
+du service. **Unknown** indique une mesure indisponible. Actualisez le panneau à la
+demande. Il ne lance aucune recherche d’appareils et n’interroge pas le Pi en continu.
+
+À l’arrêt, déconnectez la moto puis choisissez **System → Shut down Pi** et confirmez.
+Le tableau vérifie les connexions Bluetooth, le Wi-Fi de la moto et les mises à jour.
+Attendez l’arrêt complet du Pi avant de débrancher son alimentation. La disparition
+de la page ne suffit pas à confirmer l’arrêt. Rebranchez le Pi pour le redémarrer.
+
+**Ride history** consulte le journal existant à l’ouverture ou à l’actualisation.
+Choisissez un démarrage pour revoir les connexions, les premières images, les pannes de
+l’adaptateur et les alertes de température ou de tension. **Download ride** télécharge
+la chronologie sans ajouter de fichiers sur le Pi. Le tableau lit au plus 1 500 entrées
+récentes et affiche 60 événements par démarrage sur dix démarrages. Une coupure de
+courant ou la rotation du journal peut laisser des lacunes. Si l’heure du Pi est
+incorrecte, utilisez le temps écoulé depuis le démarrage.
+
+Le tableau indique le dernier événement du TFT, de l’adaptateur USB et du téléphone,
+ainsi que la dernière alerte de connexion. Si possible, il précise l’étape où la
+tentative a échoué. **Handlebar inputs** affiche les 24 dernières commandes reçues
+avant leur conversion. L’appui et le relâchement comptent séparément. Ces événements
+figurent aussi dans le téléchargement.
+
+**TFT background** change le fond des écrans d’attente. Choisissez un des quatre décors
+ou une photo JPEG, PNG ou WebP. Enregistrez quand la moto est déconnectée et redémarrez
+le Pi. Le navigateur réduit la photo et le Pi conserve un seul JPEG de 512 Kio maximum.
+Réécrire la carte efface la photo. La vidéo CarPlay et le réglage `IMAGE` restent inchangés.
+
+**Download report** enregistre ces mesures dans un fichier texte sur votre téléphone ou
+ordinateur. Les réglages, les adresses des appareils et les journaux bruts en sont exclus.
+Vous pouvez actualiser **Recent errors** séparément sans perdre vos modifications.
+Les identifiants réseau et les réglages avancés restent dans le fichier texte.
+
 ## Étape 5 : assemblez le boîtier
 
 1. Glissez la carte microSD dans la fente **sous** le Pi.
@@ -122,7 +228,17 @@ sont entièrement connectés (Bluetooth, puis Wi-Fi). Si le symbole Wi-Fi cligno
 la navigation reste grisée au bout de 5 minutes, voyez
 [En cas de problème](#en-cas-de-problème) avant d'aller plus loin.
 
-**Une fois que ça marche, verrouillez le jumelage.** Sur la carte, dans `bmw-carplay.txt`,
+**Une fois que ça marche, verrouillez le jumelage.** Sur le Wi-Fi de la maison, ouvrez
+**Device settings → Bluetooth → Pin a paired TFT**. Sélectionnez votre moto à l’aide des
+quatre derniers caractères de son adresse Bluetooth. Appuyez sur **Save changes**, puis
+redémarrez le Pi à l’arrêt. Le Pi enregistre l’adresse du TFT et désactive les nouveaux
+jumelages. Pour changer de moto, choisissez **No pin**, enregistrez et redémarrez le Pi.
+Le jumelage automatique sera rétabli sans effacer le jumelage existant.
+
+La liste comprend les écrans BMW et ICC jumelés ainsi que le TFT mémorisé ou configuré
+s’il est toujours jumelé. Fermez puis rouvrez **Bluetooth** pour actualiser la liste.
+
+Vous pouvez aussi modifier `bmw-carplay.txt` sur la carte. Dans ce fichier,
 mettez `PAIRING=off` et `TFT_ADDR=` suivi de l'adresse Bluetooth de votre moto (sur le Pi,
 `bluetoothctl devices Paired` l'affiche). Aucun autre appareil ne peut
 alors se jumeler avec le boîtier, même juste après son démarrage.
@@ -148,15 +264,35 @@ Laissez le Wi-Fi et le Bluetooth de l'iPhone activés : CarPlay sans fil a besoi
 
 | Commande au guidon | Dans CarPlay |
 | --- | --- |
-| HAUT / BAS | Élément suivant / précédent |
-| DROITE | Sélectionner |
-| GAUCHE | Retour (maintenue : écran d'accueil) |
+| Tourner vers le haut / le bas | Élément suivant / précédent |
+| Pousser à gauche / à droite | Retour / Sélectionner |
+| Maintenir à gauche / à droite | Accueil / Sélection maintenue |
 
 - CarPlay s'affiche sur les **deux** écrans de navigation, le grand écran large et la petite
   case carrée, et vous suit quand vous passez de l'un à l'autre.
 - Le son de CarPlay passe par l'audio Bluetooth de la moto (votre intercom de casque).
-- Les commandes de la moto restent à CarPlay tant qu'il est à l'écran ; elles ne changent pas
-  le volume.
+
+### Personnaliser les commandes au guidon
+
+Dans **Device settings → Controls** ou directement dans `bmw-carplay.txt` sur
+`bootfs`, modifiez les commandes et redémarrez le Pi. Le fichier fonctionne même
+si la page web est désactivée. Gardez une seule ligne `KEYMAP` active.
+
+[**Reverse scrolling**](docs/wonder-wheel.png) inverse les deux paires de signaux de la molette.
+Chaque sens de rotation s’applique à ses deux signaux. **Separate** indique
+des actions distinctes dans le fichier. Pour vérifier les signaux du TFT,
+consultez **Ride history → Handlebar inputs**.
+
+- Pour inverser uniquement les signaux de rotation, utilisez `KEYMAP=WHEEL+=left,WHEEL-=right`.
+- Si la moto réserve la molette au volume, inversez les touches haut et bas
+  avec `KEYMAP=UP=left,DOWN=right`. Le Pi ne reçoit que les commandes transmises par le TFT.
+- Pour inverser les deux paires et appeler Siri par un appui long à droite,
+  utilisez `KEYMAP=WHEEL+=left,WHEEL-=right,UP=left,DOWN=right,RIGHT_LONG=siri`.
+- Ajoutez `_LONG` à `UP`, `DOWN`, `LEFT`, `RIGHT`, `OK` ou `BACK` pour affecter un
+  appui long. L’appui court est alors envoyé au relâchement. L’appui long est
+  reconnu au signal du TFT ou au relâchement après 0,8 seconde.
+- **Reset Wonder Wheel** puis **Save changes** réinitialisent les six gestes.
+  Laissez `KEYMAP=` vide pour réinitialiser toutes les commandes.
 
 ## Mises à jour
 
@@ -213,10 +349,13 @@ boîtier. Modifiez une ligne, ou ajoutez-la si elle n'y est pas. Les plus utiles
 | `SMALL_NAV_VIEW` | `center`, `left`, `right` | Partie de la carte affichée dans la case carrée |
 | `CARPLAY_NIGHT` | `0`, `1`, `auto` | Mode sombre de CarPlay ; `auto` : sombre après le coucher du soleil, clair après le lever (il faut `LOCATION`) |
 | `LOCATION` | `latitude,longitude` | Où vous roulez, pour `CARPLAY_NIGHT=auto`, p. ex. `45.50,-73.57`. Deux décimales suffisent |
+| `KEYMAP` | p. ex. `WHEEL+=left,WHEEL-=right` | [Commandes au guidon](#personnaliser-les-commandes-au-guidon). Vide pour les réglages par défaut. |
 | `BT_NAME` | un nom | Le nom qu'affiche la moto au jumelage |
 | `PAIRING` | `auto`, `always`, `off` | Quand le boîtier accepte un nouveau jumelage (`off` une fois votre moto jumelée) |
 | `TFT_ADDR` | adresse Bluetooth | L'écran de votre moto ; vide : appris au premier jumelage |
 | `CARPLAY_STALE` | secondes, `0` | Délai sans nouvelle image avant l'écran « CarPlay picture frozen » (`60` par défaut ; `0` : jamais) |
+| `BIKE_SHUTDOWN` | `off`, `monitor`, `auto` | Arrêt après perte des deux liaisons (désactivé par défaut). |
+| `BIKE_SHUTDOWN_DELAY` | `10`, `15`, `20`, `25`, `30` | Délai en secondes (15 par défaut). |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Mises à jour sur le Wi-Fi maison (`any` : aussi sur un partage de connexion ; `off` : jamais) |
 
 ## Options matérielles

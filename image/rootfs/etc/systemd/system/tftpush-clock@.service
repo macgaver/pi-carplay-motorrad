@@ -1,0 +1,17 @@
+[Unit]
+Description=Set the Pi system clock from the home dashboard
+
+[Service]
+Type=oneshot
+# The instance is Unix seconds with three decimal places. No shell or local-time conversion.
+ExecStart=/usr/bin/date --utc --set=@%i
+CapabilityBoundingSet=CAP_SYS_TIME
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+TimeoutStartSec=5

@@ -77,6 +77,150 @@ asks you first, on the bike's screen). The bike itself doesn't need it.
    `WIFI_COUNTRY` is your country's two-letter code: `CA`, `US`, `FR`, `DE`, `GB`, …
 4. Eject the card.
 
+### Optional settings page on home Wi-Fi
+
+![Pi CarPlay dashboard with settings, device health and recent errors](docs/home-dashboard.png)
+
+*The screenshot uses sample readings and log messages.*
+
+Before ejecting the card, set `WEB_PASSWORD=` in `bmw-carplay.txt` to a unique password
+of 12–128 printable ASCII characters. Add the line if it's missing. Leave it blank to
+disable the page. Use a different password from either Wi-Fi network or the Pi login.
+Anyone with the card can read this file.
+
+After booting at home, find the Pi's IPv4 address in your router's connected devices.
+Open `https://<Pi-IP>/` from the same network and sign in as **pi** with the web password.
+The Pi creates its own certificate. Before entering your password, check its SHA-256
+fingerprint against the one printed by `sudo tftpush-status` over a trusted SSH connection.
+The page is available only on the first Wi-Fi profile. When the bike takes over that radio,
+the page closes until home Wi-Fi reconnects.
+
+On a parked bike, connect your phone to the same home Wi-Fi as the Pi. Use the five
+tabs to change settings. Switching tabs keeps your edits. Tap the version badge to
+open the [GitHub releases](https://github.com/macgaver/pi-carplay-motorrad/releases)
+in a new tab. This needs internet access and does not install an update.
+
+To add **Pi CarPlay** to your phone, open **System → Add to Home Screen**.
+On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and enable
+**Open as Web App** if offered. On Android, use the install button when available
+or Chrome’s menu to install or create a shortcut. Some browsers only offer a shortcut
+with the Pi’s self-signed certificate. The icon opens the same home Wi-Fi address and
+may ask you to sign in again. Reserve the address in your router to keep it stable.
+The dashboard needs a live connection and does not cache settings or rides for offline use.
+
+**Save changes** writes to the card and leaves the current session running.
+When parked, disconnect the bike and choose **Reboot Pi**, then **Reboot now** to apply
+the settings. The dashboard blocks reboots if it detects a bike link, a connected
+Bluetooth device or an update in progress. Reload the page when home Wi-Fi reconnects.
+
+**Reboot required** stays visible after a dashboard save, even if you close the
+page or reconnect to Wi-Fi. The reminder clears on the next boot. It uses an empty
+file in RAM and does not track manual edits to the boot file.
+
+**System → Export settings** downloads the saved CarPlay options, built-in background,
+clock and update preferences, frozen-picture timeout and named Wonder Wheel actions
+as JSON. Wi-Fi, passwords, Bluetooth settings, location, photos and raw commands
+stay on the device. Choose **Import settings**, review the differences and tap
+**Apply to form**. Check your settings, then **Save changes** or reload to discard.
+Set your own location if you import automatic appearance. Unsupported files are
+rejected before changing the form.
+
+Before taking the card out, park and disconnect the bike. Choose **System → Shut down Pi**
+and confirm. As with reboot, the dashboard checks Bluetooth, bike Wi-Fi and updates first.
+Wait for the Pi to finish shutting down before removing power. Losing the page alone
+does not confirm shutdown. Cycle power to start the Pi again.
+
+#### Optional shutdown after a ride
+
+Choose **System → After a ride** or add these lines to `bmw-carplay.txt` on
+`bootfs`. Save and reboot. Start with a dry run.
+
+```ini
+BIKE_SHUTDOWN=monitor
+BIKE_SHUTDOWN_DELAY=15
+```
+
+- **Off** (`off`, default) keeps reconnecting as usual.
+- **Monitor only** (`monitor`) logs when the Pi would shut down. Check **Ride history**
+  for the countdown and decision. The Pi stays on.
+- **Shut down Pi** (`auto`) requests a normal system shutdown. Cycle power to restart.
+  These two settings stay out of exported backups so importing a file cannot enable shutdown.
+
+The timer runs only after a session has sent a picture and ended. Both the paired TFT’s
+Bluetooth connection and bike Wi-Fi must be down within 10 seconds of session cleanup.
+Choose a delay of 10, 15, 20, 25 or 30 seconds from the first check with both links down.
+A reconnect, failed check or busy updater cancels the action. No timer runs during a ride
+or while waiting for the first connection.
+
+**A lost radio connection can look like switching off the ignition, even while riding.**
+Test while parked. Measure how long your USB socket stays powered after switching off.
+Allow time for the Pi to detect the loss, count down and finish shutting down. The
+actual power window varies by bike and socket. If power drops immediately,
+software alone cannot finish a clean shutdown.
+
+#### Clock and diagnostics
+
+If the Pi’s clock is wrong, choose **Sync time** while parked and disconnected from the
+bike. Compare the two clocks in your browser’s time zone. Check that your phone or computer
+has the right date and time before choosing **Sync now**. The Pi uses the browser’s time
+at confirmation without a reboot. Its time zone and automatic network time settings stay
+unchanged. The usual battery clock save policy still applies.
+
+**Device health** shows the service and restart count, Bluetooth, Carlinkit USB detection,
+iPhone and TFT status, network time, CPU temperature, voltage warnings, uptime and build.
+The two SD readings show free and total space for the system and boot partitions.
+Low space means less than 10% free, capped at a 1 GiB warning threshold. The panel
+also flags read-only filesystems and relevant kernel warnings found since boot.
+These checks run on demand and cannot predict card failure.
+
+**Power supply** shows **Low voltage** for a recent active warning and **Low earlier**
+for a dip detected since boot. The Pi reports warnings rather than a voltage in volts.
+Firmware samples refresh every 30 seconds. A short dip may also appear in the kernel log.
+The iPhone and TFT readings reflect the last state reported in the current service run.
+Missing readings show **Unknown**. Refresh the panel for a new snapshot. It does not
+scan for devices or continuously poll the Pi.
+
+**Ride history** reads the existing system journal only when opened or refreshed.
+Choose a boot to review connection attempts, first pictures, dongle failures, video
+stalls, overheating and power warnings. **Download ride** saves the selected timeline
+to your browser. No additional recorder or log files run on the Pi. The dashboard reads
+up to 1,500 recent service and kernel warning records and shows up to 60 events per boot
+for ten boots. A boot can include multiple rides. Rotation and sudden power loss can
+leave gaps. Refresh after the Pi clock syncs to correct the current boot date. Earlier
+boot dates are estimates from the journal and may be wrong if the clock was off.
+
+**Boot timings** compares the selected boot with the next older boot in the journal.
+Times use the first retained entry for each stage, measured from Linux startup. They
+exclude firmware time and stay valid when the clock syncs. The early rows show when
+Linux mounted local filesystems, checked the battery clock, started BlueZ and launched
+the TFT service. The clock check runs even with `RTC=off`, when it skips probing for
+a module. Stages may overlap, so their durations do not add up to total boot time.
+The interval between **TFT service launched** and **CarPlay service started** includes
+Python startup and application setup. Compare Bluetooth profile
+registration with the start of Bluetooth checks to see how long the daemon waited.
+The first picture sent to the TFT may be a status screen. Phone and bike connection
+times also depend on when those devices become available. Missing stages are omitted
+and a dash means the older boot has no matching record. **Download ride** includes
+the comparison. After a log rotation, the earliest surviving event may be a retry.
+
+The selected boot shows the last recorded events for the TFT, USB and phone, plus the
+last connection warning even after a successful retry. A failed TFT attempt is labelled
+with its last observed stage when available. That tells you where to look, but the
+journal may be incomplete. **Handlebar inputs** shows the latest 24 received events
+before mapping. Look for `WHEEL+` or `UP` to see how your TFT reports a roll.
+Press and release count separately. The download includes these events.
+
+**Display → TFT background** changes the status screens while waiting for CarPlay. Pick Neon
+sunset, Alpine dawn, Northern lights or Midnight, or choose a JPEG, PNG or WebP file.
+Your browser resizes the photo. Save while disconnected from the bike, then reboot.
+The Pi keeps one re-encoded JPEG up to 512 KiB in the private dashboard directory.
+A reflash clears that photo. Live CarPlay and the separate `IMAGE` setting are unchanged.
+
+**Download report** saves those readings as a text file on your phone or computer.
+It excludes settings, device addresses and raw logs. You can refresh **Recent errors**
+separately without losing edits.
+Network credentials and advanced settings stay in the text file.
+
 ## Step 5: Put the box together
 
 1. Slide the microSD card into the slot **under** the Pi.
@@ -118,7 +262,16 @@ fully connected (Bluetooth, then Wi-Fi). If the Wi-Fi symbol keeps flashing or t
 navigation stays greyed out after 5 minutes, see
 [If something doesn't work](#if-something-doesnt-work) before going further.
 
-**Once it works, lock the pairing.** On the card, in `bmw-carplay.txt`, set `PAIRING=off`
+**Once it works, lock the pairing.** On home Wi-Fi, open **Device settings → Bluetooth →
+Pin a paired TFT**. Select the bike by the last four characters of its Bluetooth address.
+Choose **Save changes**, then reboot the Pi when parked. This saves the TFT address and
+turns off new pairing. To change bikes, select **No pin**, save and reboot to restore
+automatic pairing. Your existing Bluetooth bond stays on the Pi.
+
+The list includes paired BMW and ICC displays and the paired TFT the Pi remembers or
+has configured. If you just paired, select the **Bluetooth** tab again to refresh the list.
+
+You can also edit `bmw-carplay.txt` on the card. Set `PAIRING=off`
 and `TFT_ADDR=` to your bike's Bluetooth address (on the Pi,
 `bluetoothctl devices Paired` shows it). Then no other device can pair with the box, even
 right after it starts.
@@ -144,15 +297,50 @@ Keep the iPhone's Wi-Fi and Bluetooth on: wireless CarPlay needs both.
 
 | Handlebar control | In CarPlay |
 | --- | --- |
-| UP / DOWN | Next / previous item |
-| RIGHT | Select |
-| LEFT | Back (hold it: home screen) |
+| Roll up / down | Next / previous item |
+| Push left / right | Back / Select |
+| Hold left / right | Home / hold Select |
 
 - CarPlay shows on **both** navigation screens, the big wide one and the small square
   box, and follows you when you switch between them.
 - CarPlay sound plays through the bike's Bluetooth audio (your helmet headset).
-- The bike's controls stay with CarPlay while it's on screen; they don't change the
-  volume.
+
+### Customise the handlebar controls
+
+Use **Device settings → Controls** on home Wi-Fi, or edit `bmw-carplay.txt` on
+`bootfs` with the Pi switched off. Both use the same `KEYMAP` line. The file
+works with the web page disabled. Save your changes and reboot to apply them.
+
+[**Controls**](docs/wonder-wheel.png) shows the six gestures above. **Reverse scrolling** reverses both
+input pairs (`WHEEL+` and `WHEEL-`, `UP` and `DOWN`) together. Changing either
+roll assigns that direction to both input types. **Separate** means the two
+inputs have different assignments in the file. Other edits preserve them.
+Check **Ride history → Handlebar inputs** to see what the TFT sends.
+
+To reverse only rotation events, set the active line to
+
+```ini
+KEYMAP=WHEEL+=left,WHEEL-=right
+```
+
+Some TFTs keep the wheel for volume. If Up and Down move through CarPlay,
+use `KEYMAP=UP=left,DOWN=right` instead. The Pi can only remap inputs the TFT sends.
+
+To reverse both pairs and hold Right for Siri, combine the assignments on one line.
+
+```ini
+KEYMAP=WHEEL+=left,WHEEL-=right,UP=left,DOWN=right,RIGHT_LONG=siri
+```
+
+- Use `UP`, `DOWN`, `LEFT`, `RIGHT`, `OK` and `BACK` for taps. Add `_LONG` for a hold.
+  With a custom hold, the tap waits for release. A hold fires on the TFT’s long-press
+  signal or on release after 0.8 seconds. A TFT that sends only clicks cannot report holds.
+- `left` and `right` move to the previous and next item. `prev` and `next` change media
+  tracks. See the boot file for the other actions. Keys mapped to `back` share
+  `BACK_LONG` unless you give them their own hold, such as `LEFT_LONG=home`.
+- Choose **Reset Wonder Wheel** and **Save changes** to clear just the six gestures.
+  To clear all overrides, including separate OK, Back and shared hold actions,
+  leave `KEYMAP=` empty.
 
 ## Updates
 
@@ -207,10 +395,13 @@ Change a line, or add it if it isn't there. The most useful ones:
 | `SMALL_NAV_VIEW` | `center`, `left`, `right` | Which part of the map the square box shows |
 | `CARPLAY_NIGHT` | `0`, `1`, `auto` | CarPlay dark mode; `auto`: dark after sunset, light after sunrise (needs `LOCATION`) |
 | `LOCATION` | `latitude,longitude` | Where you ride, for `CARPLAY_NIGHT=auto`, e.g. `49.28,-123.12`. Two decimals is plenty |
+| `KEYMAP` | e.g. `WHEEL+=left,WHEEL-=right` | [Handlebar controls](#customise-the-handlebar-controls). Empty restores defaults. |
 | `BT_NAME` | any name | The name the bike shows when pairing |
 | `PAIRING` | `auto`, `always`, `off` | When the box accepts a new pairing (`off` once your bike is paired) |
 | `TFT_ADDR` | Bluetooth address | Your bike's screen; empty: learnt from the first pairing |
 | `CARPLAY_STALE` | seconds, `0` | How long without a new picture before the "CarPlay picture frozen" screen (default `60`; `0`: never) |
+| `BIKE_SHUTDOWN` | `off`, `monitor`, `auto` | [Optional shutdown after a ride](#optional-shutdown-after-a-ride). Defaults to off. |
+| `BIKE_SHUTDOWN_DELAY` | `10`, `15`, `20`, `25`, `30` | Seconds with both bike links down. Defaults to 15. |
 | `AUTO_UPDATE` | `on`, `any`, `off` | Updates on the home Wi-Fi (`any`: also on a phone hotspot; `off`: never) |
 
 ## Optional extras

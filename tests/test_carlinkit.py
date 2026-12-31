@@ -11,7 +11,7 @@ from tftpush.carlinkit.dongle import Dongle, DongleNotFound, read_message
 from tftpush.carlinkit.fake_dongle import FakeDongle, split_access_units, TEST_CLIP
 from tftpush.carplay_audio import AudioOut
 from tftpush.carplay_input import SELECT, KeyRelay, parse_keymap
-from tftpush.myspin import KeyInput
+from tftpush.myspin import Key, KeyAction, KeyInput
 
 # --- codec ---------------------------------------------------------------------------
 
@@ -259,6 +259,43 @@ def test_key_relay_back_short_long_and_long_press_event():
     r.handle(KeyInput(14, 3))   # TFT's own long-press event
     r.handle(KeyInput(14, 2))   # its release must not add a BACK
     assert sent == [P.Cmd.BACK, P.Cmd.HOME, P.Cmd.HOME]
+
+
+@pytest.mark.parametrize("mapping, back_click", [
+    ("BACK=none", []),
+    ("BACK=home", [P.Cmd.HOME]),
+    ("BACK=select", [P.Cmd.SELECT_DOWN, P.Cmd.SELECT_UP]),
+])
+def test_remapping_back_keeps_left_independent(mapping, back_click):
+    r, sent, _ = _relay(keymap=mapping)
+    r.handle(KeyInput(Key.LEFT, KeyAction.PRESS))
+    r.handle(KeyInput(Key.LEFT, KeyAction.RELEASE))
+    r.handle(KeyInput(Key.LEFT, KeyAction.CLICK))
+    r.handle(KeyInput(Key.BACK, KeyAction.CLICK))
+    assert sent == [P.Cmd.BACK, P.Cmd.BACK] + back_click
+
+
+@pytest.mark.parametrize("key, mapping", [(Key.LEFT, "BACK_LONG=select"), (Key.OK, "OK_LONG=select")])
+@pytest.mark.parametrize("with_press", [False, True])
+def test_long_press_select_sends_one_pair_per_gesture(key, mapping, with_press):
+    packets = []
+    r = KeyRelay(lambda cmd: packets.append(P.command(cmd)), keymap=mapping)
+    for end in (KeyAction.RELEASE, KeyAction.ABORT, KeyAction.RELEASE):
+        if with_press:
+            r.handle(KeyInput(key, KeyAction.PRESS))
+        r.handle(KeyInput(key, KeyAction.LONG_PRESS))
+        r.handle(KeyInput(key, KeyAction.LONG_PRESS))  # repeated notification during the same hold
+        r.handle(KeyInput(key, end))
+    assert packets == [P.command(P.Cmd.SELECT_DOWN), P.command(P.Cmd.SELECT_UP)] * 3
+    assert r.release_all() == []
+
+
+def test_timed_back_hold_mapped_to_select():
+    r, sent, now = _relay(keymap="BACK_LONG=select")
+    r.handle(KeyInput(Key.LEFT, KeyAction.PRESS))
+    now[0] += 1.0
+    r.handle(KeyInput(Key.LEFT, KeyAction.RELEASE))
+    assert sent == [P.Cmd.SELECT_DOWN, P.Cmd.SELECT_UP]
 
 
 def test_keymap_overrides():

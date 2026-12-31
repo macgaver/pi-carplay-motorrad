@@ -125,6 +125,7 @@ async def run_once(
     source_factory: Callable[[Screen], FrameSource] | None = None,
     on_key: Callable[[KeyInput], None] | None = None,
     on_streaming: Callable[[], None] | None = None,
+    on_display_end: Callable[[str], None] | None = None,
     bt_silence: float = 20.0,
 ) -> None:
     """One pair-to-picture session. Returns when the TFT ends it; raises when a stage fails.
@@ -143,6 +144,7 @@ async def run_once(
     link: bt.IceLink | None = None
     iface: str | None = None
     wifi_prep_task: asyncio.Task | None = None
+    s = None
     try:
         if set_class:
             bt.set_phone_class(hci)
@@ -340,6 +342,10 @@ async def run_once(
         if wifi_prep_task and wifi_release:
             await wifi_release(iface)
         cap.close()
+        # "streaming" precedes the first picture. A failed handshake, stuck
+        # start or deliberate session cancellation must never arm shutdown.
+        if on_display_end and iface and s and s.frames_sent and not asyncio.current_task().cancelling():
+            on_display_end(iface.removeprefix("p2p-dev-"))
 
 
 async def _dongle_probe(a: argparse.Namespace) -> None:
