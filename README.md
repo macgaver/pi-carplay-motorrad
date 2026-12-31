@@ -48,6 +48,10 @@ Don't unzip it; the next step reads it as it is.
 
 ## Step 3: Put the software on the microSD card
 
+**Reflashing an existing card?** On Linux, [back up the settings and pairings](docs/preserve-card.md)
+before writing the new image. Restore them before the first boot on the same Pi.
+Keep the backup private. It contains passwords and Bluetooth keys.
+
 1. Install **[Raspberry Pi Imager](https://www.raspberrypi.com/software/)** (free, for
    Windows, macOS and Linux) and put the microSD card in your computer.
 2. In Raspberry Pi Imager:

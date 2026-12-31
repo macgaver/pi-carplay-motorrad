@@ -49,6 +49,10 @@ Ne le décompressez pas ; l'étape suivante le lit tel quel.
 
 ## Étape 3 : copiez le logiciel sur la carte microSD
 
+**Carte déjà configurée ?** Sous Linux, [sauvegardez les réglages et les jumelages](docs/preserve-card.md)
+avant d’écrire la nouvelle image. Restaurez-les avant le premier démarrage sur le même Pi.
+Gardez la sauvegarde privée. Elle contient des mots de passe et des clés Bluetooth.
+
 1. Installez **[Raspberry Pi Imager](https://www.raspberrypi.com/software/)** (gratuit, pour
    Windows, macOS et Linux) et insérez la carte microSD dans votre ordinateur.
 2. Dans Raspberry Pi Imager :
