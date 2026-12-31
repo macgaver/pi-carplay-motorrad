@@ -326,6 +326,16 @@ def test_session_encodes_off_the_event_loop():
     assert threads and all(t is not threading.main_thread() for t in threads)
 
 
+def test_carplay_desk_sends_three_back_commands(tmp_path, monkeypatch):
+    """Run the CLI's own key script through the fake TFT and dongle."""
+    from tftpush import cli
+
+    fake = FakeDongle(phone_after=0.05)
+    monkeypatch.setattr("tftpush.carlinkit.fake_dongle.FakeDongle", lambda: fake)
+    cli.main(["carplay-desk", "--out", str(tmp_path)])
+    assert fake.commands.count(P.Cmd.BACK) == 3
+
+
 def test_carplay_end_to_end_on_the_desk():
     """Fake dongle -> Dongle -> LiveVideo -> Session -> fake TFT that drops frames over
     12 KB, plus handlebar keys going back to the dongle as CarPlay commands."""

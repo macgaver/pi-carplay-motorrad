@@ -20,7 +20,7 @@ from typing import Awaitable, Callable
 from . import bt, ice_dialog, p2p, session
 from .capture import Capture
 from .frames import FrameBuilder, FrameSource, ProbeSource
-from .myspin import KeyInput, Screen
+from .myspin import Key, KeyAction, KeyInput, Screen
 
 log = logging.getLogger("tftpush")
 
@@ -400,7 +400,7 @@ async def _carplay_desk(a: argparse.Namespace) -> None:
     cp = CarPlay(CarPlaySettings(width=320, height=80, fps=20), open_transport=lambda: fake)
     cp_task = asyncio.create_task(cp.run())
     tft = FakeMySpinTft(width=a.width, height=a.height, frames_wanted=a.frames, request_every=0.1,
-                        out_dir=Path(a.out), keys=[(32, 1)] * 3)
+                        out_dir=Path(a.out), keys=[(Key.LEFT, KeyAction.CLICK)] * 3)
     port = await tft.start()
     for _ in range(100):
         if cp.live:
