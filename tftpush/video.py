@@ -380,23 +380,36 @@ class LiveVideo:
         w, h = w or (self.size or (1280, 480))[0], h or (self.size or (1280, 480))[1]
         size = (w, h)
         deadline = time.monotonic() + 1.0
+
+        def wait_for_jpeg(version: int) -> tuple[int, bytes] | None:
+            # Called with _cv held. Both checks share the same deadline.
+            cached = self._cache.get(size)
+            while (self._inflight.get(size, -1) >= version and self._latest is not None
+                   and (cached is None or cached[0] < version)):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cv.wait(remaining)
+                cached = self._cache.get(size)
+            return cached
+
         with self._cv:
             self._wanted[size] = time.monotonic()
             if self.ahead and not self._closed and (self._ahead_thread is None or not self._ahead_thread.is_alive()):
                 self._ahead_thread = threading.Thread(target=self._ahead_run, name="video-encode", daemon=True)
                 self._ahead_thread.start()
             version = self.version
-            while self._inflight.get(size, -1) >= version and time.monotonic() < deadline:
-                self._cv.wait(0.05)
-            cached = self._cache.get(size)
+            cached = wait_for_jpeg(version)
             if cached and cached[0] >= version:
                 self._served[size] = cached[0]
                 return cached[1]
             if self._latest is None:
                 return None
         self._make(size)
-        with self._lock:
-            cached = self._cache.get(size)
+        with self._cv:
+            # The ahead thread can claim the job between the cache check and
+            # _make. In that case _make returns without encoding anything.
+            cached = wait_for_jpeg(version)
             if cached:
                 self._served[size] = cached[0]
             return cached[1] if cached else None

@@ -217,6 +217,50 @@ def test_a_request_during_an_ahead_encode_waits_for_it_instead_of_encoding_twice
     v.close()
 
 
+@pytest.mark.parametrize("warm_cache", [False, True])
+def test_jpeg_waits_if_another_encoder_starts_after_the_cache_check(monkeypatch, warm_cache):
+    """Force a second worker to claim the picture between jpeg's cache check and _make."""
+    v = LiveVideo(ahead=False)
+    units = split_access_units(TEST_CLIP.read_bytes())
+    v.feed(units[0])
+    _wait(lambda: v.has_picture)
+    if warm_cache:
+        assert v.jpeg(320, 80)
+        v.feed(units[1])
+        _wait(lambda: v.frames_decoded == 2)
+    before = v.encodes
+    started, release = threading.Event(), threading.Event()
+    encode, make, wait = v.encoder.encode, v._make, v._cv.wait
+    worker = threading.Thread(target=make, args=((320, 80),))
+
+    def blocked_encode(img, key=None):
+        started.set()
+        assert release.wait(5)
+        return encode(img, key)
+
+    def race(size):
+        worker.start()
+        assert started.wait(5)
+        make(size)
+
+    def unblock_encoder(timeout=None):
+        release.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(v.encoder, "encode", blocked_encode)
+    monkeypatch.setattr(v, "_make", race)
+    monkeypatch.setattr(v._cv, "wait", unblock_encoder)
+    try:
+        jpeg = v.jpeg(320, 80)
+        assert jpeg and Image.open(io.BytesIO(jpeg)).size == (320, 80)
+        assert v.served_version(320, 80) == v.version
+        assert v.encodes == before + 1
+    finally:
+        release.set()
+        worker.join(5)
+        v.close()
+
+
 def test_live_video_decodes_and_letterboxes():
     units = split_access_units(TEST_CLIP.read_bytes())
     wakes = []
