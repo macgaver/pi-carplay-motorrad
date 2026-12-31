@@ -90,9 +90,13 @@ class KeyRelay:
 
     def _emit(self, name: str | None, out: list[int]) -> None:
         cmd = self.map.get(name) if name else None
-        if cmd is not None:
-            self._send(cmd)
-            out.append(cmd)
+        if cmd is None:
+            return
+        # A click or long-press mapping needs a complete tap. SELECT is not a wire code.
+        codes = (Cmd.SELECT_DOWN, Cmd.SELECT_UP) if cmd == SELECT else (cmd,)
+        for code in codes:
+            self._send(code)
+            out.append(code)
 
     def release_all(self) -> list[int]:
         """The bike session ended between a PRESS and its RELEASE: let go of a held select
@@ -123,19 +127,20 @@ class KeyRelay:
                 self._send(Cmd.SELECT_DOWN)
                 out.append(Cmd.SELECT_DOWN)
             elif action in (KeyAction.RELEASE, KeyAction.ABORT):
+                self._long_done.discard(name)
                 if self._pressed.pop(name, None) is not None:
                     self._send(Cmd.SELECT_UP)
                     out.append(Cmd.SELECT_UP)
             elif action == KeyAction.CLICK:
-                self._send(Cmd.SELECT_DOWN)
-                self._send(Cmd.SELECT_UP)
-                out += [Cmd.SELECT_DOWN, Cmd.SELECT_UP]
+                self._emit(name, out)
             elif action == KeyAction.LONG_PRESS and name not in self._long_done:
                 self._long_done.add(name)
-                if self._pressed.pop(name, None) is not None:
+                held = self._pressed.pop(name, None) is not None
+                if held:
                     self._send(Cmd.SELECT_UP)
                     out.append(Cmd.SELECT_UP)
-                if name == "OK":
+                # A preceding PRESS already started a Select gesture.
+                if name == "OK" and not (held and self.map.get("OK_LONG") == SELECT):
                     self._emit("OK_LONG", out)
             return out
         if role == Cmd.BACK:
@@ -153,11 +158,12 @@ class KeyRelay:
                 elif started is not None and now - started >= self.long_press:
                     self._emit("BACK_LONG", out)
                 else:
-                    self._emit("BACK", out)
+                    self._emit(name, out)
             elif action == KeyAction.CLICK:
-                self._emit("BACK", out)
+                self._emit(name, out)
             elif action == KeyAction.ABORT:
                 self._pressed.pop(name, None)
+                self._long_done.discard(name)
             return out
         # Wheel and arrows: act on the press (or a click), not again on the release.
         if action in (KeyAction.PRESS, KeyAction.CLICK, KeyAction.LONG_PRESS):
